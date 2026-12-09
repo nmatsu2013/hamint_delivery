@@ -3,6 +3,7 @@ import { z } from 'zod';
 export const MasterRowsQuerySchema = z.object({
   q: z.string().max(100, '検索文字列は100文字以内で指定してください').optional(),
   isActive: z.enum(['true', 'false']).optional(),
+  customerId: z.string().uuid().optional(),
   sort: z.string().optional(),
   order: z.enum(['asc', 'desc']).optional(),
   limit: z.coerce

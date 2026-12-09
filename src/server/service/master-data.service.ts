@@ -1,18 +1,102 @@
 import type {
   CustomerAddressEntity,
+  CustomerAddressInput,
   CustomerEntity,
+  CustomerInformationHistoryEntity,
+  DoctorInformationHistoryEntity,
 } from '../domain/entities/customer.entity.js';
 import type { ProductEntity } from '../domain/entities/product.entity.js';
-import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
-import { todayInTokyo } from '../config/date.js';
+import type { IUnitOfWork, RepositoryContext } from '../domain/repositories/unit-of-work.interface.js';
+import { addDays, isValidDateString, todayInTokyo } from '../config/date.js';
 import { ensureFound } from './service-support.js';
 import { randomUUID } from 'node:crypto';
 import type { Actor } from '../domain/entities/actor.entity.js';
 import type { CustomerAliasKind } from '../domain/entities/customer.entity.js';
 import type { DoctorEntity, ProfileImageType } from '../domain/entities/customer.entity.js';
 import { normalizeName } from '../domain/entities/name-normalizer.js';
-import { BusinessRuleViolationError, ValidationError } from '../domain/errors/domain.error.js';
+import { periodsOverlap } from '../domain/entities/information-history.js';
+import {
+  BusinessRuleViolationError,
+  ConcurrentUpdateError,
+  CurrentHistoryRequiredError,
+  HistoryNotFoundError,
+  InvalidPeriodError,
+  PeriodOverlapError,
+  ValidationError,
+} from '../domain/errors/domain.error.js';
 import { PriceService } from './price.service.js';
+
+export interface CustomerCreateInput {
+  customerCode: string;
+  clinicName: string;
+  clinicNameKana?: string | null;
+  postalCode: string;
+  address: string;
+  tel?: string | null;
+  fax?: string | null;
+  email?: string | null;
+  billingCycle?: 'per_order' | 'monthly';
+  closingDay?: number | null;
+  paymentTerms?: string | null;
+  licenseInfo?: string | null;
+  note?: string | null;
+  effectiveFrom: string;
+  effectiveTo?: string | null;
+  defaultAddress: CustomerAddressInput;
+}
+
+export interface CustomerUpdateInput {
+  customerCode?: string;
+  clinicName?: string;
+  clinicNameKana?: string | null;
+  postalCode?: string;
+  address?: string;
+  tel?: string | null;
+  fax?: string | null;
+  email?: string | null;
+  billingCycle?: 'per_order' | 'monthly';
+  closingDay?: number | null;
+  paymentTerms?: string | null;
+  licenseInfo?: string | null;
+  note?: string | null;
+  effectiveFrom?: string;
+  effectiveTo?: string | null;
+  expectedUpdatedAt?: string;
+}
+
+export interface InformationHistoryInput {
+  validFrom: string;
+  validTo?: string | null;
+  expectedUpdatedAt?: string;
+}
+
+export interface CustomerHistoryInput extends InformationHistoryInput {
+  clinicName?: string;
+  postalCode?: string;
+  address?: string;
+  tel?: string | null;
+}
+
+export interface DoctorHistoryInput extends InformationHistoryInput {
+  displayName?: string;
+  address?: string | null;
+  tel?: string | null;
+}
+
+export interface OrderProductItem {
+  productId: string;
+  productCode: string;
+  productName: string;
+  modelNo: string;
+  specNote: string | null;
+  unit: string;
+  packQty: number;
+  unitPrice: number | null;
+  listUnitPrice: number | null;
+  discountRate: number | null;
+  priceSource: 'customer_price' | 'discount_rate' | 'standard' | null;
+  selectable: boolean;
+}
 
 export class MasterDataService {
   private readonly priceService: PriceService;
@@ -69,13 +153,163 @@ export class MasterDataService {
 
   async getCustomerProfile(customerId: string) {
     const customer = ensureFound(await this.uow.repos.customers.findById(customerId), '顧客', customerId);
-    const [doctors, images, addresses, aliases] = await Promise.all([
-      this.uow.repos.customers.listDoctors(customerId),
-      this.uow.repos.customers.listCustomerImages(customerId),
-      this.uow.repos.customers.listAddresses(customerId),
-      this.uow.repos.customers.listAliases(customerId),
-    ]);
-    return { customer, doctors, images, addresses, aliases };
+    const [doctors, images, addresses, aliases, informationHistories, currentInformation] =
+      await Promise.all([
+        this.uow.repos.customers.listDoctors(customerId),
+        this.uow.repos.customers.listCustomerImages(customerId),
+        this.uow.repos.customers.listAddresses(customerId),
+        this.uow.repos.customers.listAliases(customerId),
+        this.uow.repos.customers.listInformationHistories(customerId, false),
+        this.uow.repos.customers.resolveCurrentInformation(customerId, todayInTokyo()),
+      ]);
+    return { customer, doctors, images, addresses, aliases, informationHistories, currentInformation };
+  }
+
+  private assertPeriod(validFrom: string, validTo: string | null | undefined): void {
+    if (!isValidDateString(validFrom)) {
+      throw new InvalidPeriodError('適用開始日がYYYY-MM-DD形式で入力されていません');
+    }
+    if (validTo !== null && validTo !== undefined) {
+      if (!isValidDateString(validTo)) {
+        throw new InvalidPeriodError('適用終了日がYYYY-MM-DD形式で入力されていません');
+      }
+      if (validTo < validFrom) {
+        throw new InvalidPeriodError();
+      }
+    }
+  }
+
+  async createCustomer(input: CustomerCreateInput, actor: Actor): Promise<CustomerEntity> {
+    this.assertPeriod(input.effectiveFrom, input.effectiveTo);
+    const customerId = randomUUID();
+    const now = new Date().toISOString();
+    const customer: CustomerEntity = {
+      id: customerId,
+      customerCode: input.customerCode.trim(),
+      clinicName: input.clinicName.trim(),
+      clinicNameKana: input.clinicNameKana ?? null,
+      postalCode: input.postalCode.trim(),
+      address: input.address.trim(),
+      tel: input.tel ?? null,
+      fax: input.fax ?? null,
+      email: input.email ?? null,
+      closingDay: input.closingDay ?? null,
+      paymentTerms: input.paymentTerms ?? null,
+      licenseInfo: input.licenseInfo ?? null,
+      note: input.note ?? null,
+      customerSymbol: null,
+      region: null,
+      transferName: null,
+      billingCycle: input.billingCycle ?? 'per_order',
+      isActive: true,
+    };
+    if (!customer.customerCode) throw new ValidationError('顧客コードを入力してください');
+    if (!customer.clinicName) throw new ValidationError('クリニック名を入力してください');
+    if (!customer.postalCode) throw new ValidationError('郵便番号を入力してください');
+    if (!customer.address) throw new ValidationError('クリニック住所を入力してください');
+    if (customer.billingCycle === 'monthly' && customer.closingDay === null) {
+      throw new ValidationError('月締めの場合は締め日を入力してください');
+    }
+    const history: CustomerInformationHistoryEntity = {
+      id: randomUUID(),
+      customerId,
+      clinicName: customer.clinicName,
+      postalCode: customer.postalCode,
+      address: customer.address,
+      tel: customer.tel,
+      validFrom: input.effectiveFrom,
+      validTo: input.effectiveTo ?? null,
+      isActive: true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const address: CustomerAddressEntity = {
+      id: randomUUID(),
+      customerId,
+      shipToName: input.defaultAddress.shipToName.trim(),
+      postalCode: input.defaultAddress.postalCode.trim(),
+      address: input.defaultAddress.address.trim(),
+      recipient: input.defaultAddress.recipient ?? null,
+      tel: input.defaultAddress.tel.trim(),
+      deliveryNote: input.defaultAddress.deliveryNote ?? null,
+      isDefault: true,
+      isActive: true,
+    };
+    if (!address.shipToName) throw new ValidationError('配送先名を入力してください');
+    if (!address.postalCode) throw new ValidationError('配送先の郵便番号を入力してください');
+    if (!address.address) throw new ValidationError('配送先の住所を入力してください');
+    if (!address.tel) throw new ValidationError('配送先の電話番号を入力してください');
+
+    return this.uow.run(async (repos) => {
+      if (await repos.customers.findByCode(customer.customerCode)) {
+        throw new ValidationError('この顧客コードは既に登録されています', {
+          customerCode: customer.customerCode,
+        });
+      }
+      await repos.customers.createWithHistoryAndAddress(customer, history, address, actor.id);
+      return customer;
+    }, actor);
+  }
+
+  async updateCustomer(
+    customerId: string,
+    input: CustomerUpdateInput,
+    actor: Actor,
+  ): Promise<CustomerEntity> {
+    return this.uow.run(async (repos) => {
+      const current = ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      const nonHistory: Record<string, unknown> = {};
+      if (input.customerCode !== undefined) nonHistory.customer_code = input.customerCode.trim();
+      if (input.clinicNameKana !== undefined) nonHistory.clinic_name_kana = input.clinicNameKana;
+      if (input.fax !== undefined) nonHistory.fax = input.fax;
+      if (input.email !== undefined) nonHistory.email = input.email;
+      if (input.billingCycle !== undefined) nonHistory.billing_cycle = input.billingCycle;
+      if (input.closingDay !== undefined) nonHistory.closing_day = input.closingDay;
+      if (input.paymentTerms !== undefined) nonHistory.payment_terms = input.paymentTerms;
+      if (input.licenseInfo !== undefined) nonHistory.license_info = input.licenseInfo;
+      if (input.note !== undefined) nonHistory.note = input.note;
+      if (input.customerCode !== undefined && nonHistory.customer_code) {
+        const duplicate = await repos.customers.findByCode(String(nonHistory.customer_code));
+        if (duplicate && duplicate.id !== customerId) {
+          throw new ValidationError('この顧客コードは既に登録されています', {
+            customerCode: input.customerCode,
+          });
+        }
+      }
+      await repos.customers.updateFields(customerId, nonHistory, actor.id);
+
+      const nextClinicName = input.clinicName?.trim() ?? current.clinicName;
+      const nextPostalCode = input.postalCode?.trim() ?? current.postalCode;
+      const nextAddress = input.address?.trim() ?? current.address;
+      const nextTel = input.tel === undefined ? current.tel : input.tel;
+      const historyChanged =
+        nextClinicName !== current.clinicName ||
+        nextPostalCode !== current.postalCode ||
+        nextAddress !== current.address ||
+        nextTel !== current.tel;
+      if (historyChanged) {
+        if (!input.effectiveFrom) {
+          throw new ValidationError(
+            'クリニック名・住所・電話番号を変更する場合は適用開始日を入力してください',
+            { effectiveFrom: '必須' },
+          );
+        }
+        await this.insertCustomerHistory(
+          repos,
+          customerId,
+          {
+            clinicName: nextClinicName,
+            postalCode: nextPostalCode,
+            address: nextAddress,
+            tel: nextTel,
+            validFrom: input.effectiveFrom,
+            validTo: input.effectiveTo ?? null,
+          },
+          actor,
+        );
+      }
+      return ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+    }, actor);
   }
 
   async getDoctor(doctorId: string): Promise<DoctorEntity> {
@@ -85,7 +319,10 @@ export class MasterDataService {
   async createDoctor(customerId:string,input:{displayName:string;status?:string;displayNameKana?:string|null;department?:string|null;
     email?:string|null;tel?:string|null;birthDate?:string|null;gender?:DoctorEntity['gender'];address?:string|null;
     profile?:string|null;affiliations?:string|null;qualifications?:string|null;specialty?:string|null;
-    treatmentStyle?:string|null;message?:string|null;employeeIdentifier?:string|null;employeeNumber?:string|null},actor:Actor) {
+    treatmentStyle?:string|null;message?:string|null;employeeIdentifier?:string|null;employeeNumber?:string|null;
+    effectiveFrom?:string},actor:Actor) {
+    const effectiveFrom = input.effectiveFrom ?? todayInTokyo();
+    this.assertPeriod(effectiveFrom, null);
     return this.uow.run(async (repos) => {
       ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
       const doctor: DoctorEntity = { id:randomUUID(), customerId, displayName:input.displayName,
@@ -96,8 +333,373 @@ export class MasterDataService {
         employeeIdentifier:input.employeeIdentifier??null,employeeNumber:input.employeeNumber??null,
         status:input.status??'稼働中',isActive:true, images:[] };
       await repos.customers.createDoctor(doctor, actor.id);
+      await repos.customers.createDoctorInformationHistory(
+        {
+          id: randomUUID(), doctorId: doctor.id, displayName: doctor.displayName,
+          address: doctor.address, tel: doctor.tel, validFrom: effectiveFrom, validTo: null,
+          isActive: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+        },
+        actor.id,
+      );
       return doctor;
     }, actor);
+  }
+
+  async addCustomerAddress(
+    customerId: string,
+    input: CustomerAddressInput,
+    actor: Actor,
+  ): Promise<CustomerAddressEntity> {
+    return this.uow.run(async (repos) => {
+      ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      const existing = await repos.customers.listAddresses(customerId);
+      const name = input.shipToName.trim();
+      if (existing.some((address) => address.shipToName.toLowerCase() === name.toLowerCase())) {
+        throw new ValidationError('同じ配送先名が既に登録されています', { shipToName: name });
+      }
+      const isDefault = existing.length === 0 ? true : (input.isDefault ?? false);
+      if (isDefault) {
+        await repos.customers.clearDefaultAddresses(customerId, null, actor.id);
+      }
+      const address: CustomerAddressEntity = {
+        id: randomUUID(),
+        customerId,
+        shipToName: name,
+        postalCode: input.postalCode.trim(),
+        address: input.address.trim(),
+        recipient: input.recipient ?? null,
+        tel: input.tel.trim(),
+        deliveryNote: input.deliveryNote ?? null,
+        isDefault,
+        isActive: true,
+      };
+      await repos.customers.createAddress(address, actor.id);
+      return address;
+    }, actor);
+  }
+
+  async updateCustomerAddress(
+    customerId: string,
+    addressId: string,
+    input: CustomerAddressInput,
+    actor: Actor,
+  ): Promise<CustomerAddressEntity> {
+    return this.uow.run(async (repos) => {
+      ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      const current = ensureFound(
+        await repos.customers.findAddress(addressId),
+        '配送先',
+        addressId,
+      );
+      if (current.customerId !== customerId) {
+        throw new ValidationError('配送先が指定した顧客に属していません', { addressId });
+      }
+      const existing = await repos.customers.listAddresses(customerId);
+      const name = input.shipToName.trim();
+      if (
+        existing.some(
+          (address) =>
+            address.id !== addressId && address.shipToName.toLowerCase() === name.toLowerCase(),
+        )
+      ) {
+        throw new ValidationError('同じ配送先名が既に登録されています', { shipToName: name });
+      }
+      if (current.isDefault && !input.isDefault) {
+        throw new ValidationError(
+          '既定の配送先を解除する場合は、別の配送先を既定にしてください',
+          { isDefault: '既定の配送先は解除できません' },
+        );
+      }
+      if (input.isDefault) {
+        await repos.customers.clearDefaultAddresses(customerId, addressId, actor.id);
+      }
+      await repos.customers.updateAddress(
+        addressId,
+        {
+          ...input,
+          shipToName: name,
+          postalCode: input.postalCode.trim(),
+          address: input.address.trim(),
+          tel: input.tel.trim(),
+        },
+        actor.id,
+      );
+      return ensureFound(await repos.customers.findAddress(addressId), '配送先', addressId);
+    }, actor);
+  }
+
+  async deleteCustomerAddress(customerId: string, addressId: string, actor: Actor): Promise<void> {
+    await this.uow.run(async (repos) => {
+      ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      const current = ensureFound(
+        await repos.customers.findAddress(addressId),
+        '配送先',
+        addressId,
+      );
+      if (current.customerId !== customerId) {
+        throw new ValidationError('配送先が指定した顧客に属していません', { addressId });
+      }
+      if (current.isDefault) {
+        throw new BusinessRuleViolationError(
+          '既定の配送先は無効化できません。別の配送先を既定にしてから無効化してください',
+        );
+      }
+      await repos.customers.deactivateAddress(addressId, actor.id);
+    }, actor);
+  }
+
+  async listCustomerInformationHistories(customerId: string, includeInactive: boolean) {
+    ensureFound(await this.uow.repos.customers.findById(customerId), '顧客', customerId);
+    return this.uow.repos.customers.listInformationHistories(customerId, includeInactive);
+  }
+
+  async createCustomerInformationHistory(
+    customerId: string,
+    input: CustomerHistoryInput,
+    actor: Actor,
+  ) {
+    this.assertPeriod(input.validFrom, input.validTo);
+    return this.uow.run(async (repos) => {
+      const customer = ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      const current = await repos.customers.resolveCurrentInformation(customerId, todayInTokyo());
+      return this.insertCustomerHistory(
+        repos,
+        customerId,
+        {
+          clinicName: input.clinicName?.trim() ?? current?.clinicName ?? customer.clinicName,
+          postalCode: input.postalCode?.trim() ?? current?.postalCode ?? customer.postalCode,
+          address: input.address?.trim() ?? current?.address ?? customer.address,
+          tel: input.tel === undefined ? (current?.tel ?? customer.tel) : input.tel,
+          validFrom: input.validFrom,
+          validTo: input.validTo ?? null,
+        },
+        actor,
+      );
+    }, actor);
+  }
+
+  async updateCustomerInformationHistory(
+    customerId: string,
+    historyId: string,
+    input: CustomerHistoryInput,
+    actor: Actor,
+  ) {
+    this.assertPeriod(input.validFrom, input.validTo);
+    return this.uow.run(async (repos) => {
+      ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      const histories = await repos.customers.listInformationHistories(customerId, true, true);
+      const target = histories.find((history) => history.id === historyId);
+      if (!target || target.customerId !== customerId) {
+        throw new HistoryNotFoundError();
+      }
+      if (input.expectedUpdatedAt && input.expectedUpdatedAt !== target.updatedAt) {
+        throw new ConcurrentUpdateError();
+      }
+      const values = {
+        clinicName: input.clinicName?.trim() ?? target.clinicName,
+        postalCode: input.postalCode?.trim() ?? target.postalCode,
+        address: input.address?.trim() ?? target.address,
+        tel: input.tel === undefined ? target.tel : input.tel,
+      };
+      this.ensureNoOverlap(histories, {
+        id: historyId,
+        validFrom: input.validFrom,
+        validTo: input.validTo ?? null,
+      });
+      await repos.customers.updateInformationHistory(
+        historyId,
+        { ...values, validFrom: input.validFrom, validTo: input.validTo ?? null },
+        actor.id,
+      );
+      await this.syncCustomerCompat(repos, customerId, todayInTokyo(), actor.id);
+      return ensureFound(await repos.customers.findInformationHistory(historyId), '履歴', historyId);
+    }, actor);
+  }
+
+  async deleteCustomerInformationHistory(
+    customerId: string,
+    historyId: string,
+    actor: Actor,
+  ): Promise<void> {
+    await this.uow.run(async (repos) => {
+      ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      const histories = await repos.customers.listInformationHistories(customerId, true, true);
+      const target = histories.find((history) => history.id === historyId);
+      if (!target || target.customerId !== customerId || !target.isActive) {
+        throw new HistoryNotFoundError();
+      }
+      if ((await repos.customers.countActiveHistories(customerId)) <= 1) {
+        throw new CurrentHistoryRequiredError();
+      }
+      await repos.customers.deactivateInformationHistory(historyId, actor.id);
+      await this.syncCustomerCompat(repos, customerId, todayInTokyo(), actor.id);
+    }, actor);
+  }
+
+  private ensureNoOverlap(
+    histories: ReadonlyArray<{ id: string; isActive: boolean; validFrom: string; validTo: string | null }>,
+    candidate: { id?: string; validFrom: string; validTo: string | null },
+  ): void {
+    const overlap = histories.find(
+      (history) => history.isActive && history.id !== candidate.id && periodsOverlap(history, candidate),
+    );
+    if (overlap) {
+      throw new PeriodOverlapError();
+    }
+  }
+
+  private async insertCustomerHistory(
+    repos: RepositoryContext,
+    customerId: string,
+    values: {
+      clinicName: string;
+      postalCode: string;
+      address: string;
+      tel: string | null;
+      validFrom: string;
+      validTo: string | null;
+    },
+    actor: Actor,
+  ) {
+    const existing = await repos.customers.listInformationHistories(customerId, true, true);
+    const openPrior = existing
+      .filter(
+        (history) =>
+          history.isActive && history.validTo === null && history.validFrom <= values.validFrom,
+      )
+      .sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0];
+    if (openPrior && openPrior.validFrom >= values.validFrom) {
+      throw new PeriodOverlapError();
+    }
+    this.ensureNoOverlap(
+      existing.filter((history) => history.id !== openPrior?.id),
+      values,
+    );
+    if (openPrior) {
+      await repos.customers.updateInformationHistory(
+        openPrior.id,
+        {
+          clinicName: openPrior.clinicName,
+          postalCode: openPrior.postalCode,
+          address: openPrior.address,
+          tel: openPrior.tel,
+          validFrom: openPrior.validFrom,
+          validTo: addDays(values.validFrom, -1),
+        },
+        actor.id,
+      );
+    }
+    const history: CustomerInformationHistoryEntity = {
+      id: randomUUID(),
+      customerId,
+      clinicName: values.clinicName,
+      postalCode: values.postalCode,
+      address: values.address,
+      tel: values.tel,
+      validFrom: values.validFrom,
+      validTo: values.validTo,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await repos.customers.createInformationHistory(history, actor.id);
+    await this.syncCustomerCompat(repos, customerId, todayInTokyo(), actor.id);
+    return ensureFound(await repos.customers.findInformationHistory(history.id), '履歴', history.id);
+  }
+
+  private async syncCustomerCompat(
+    repos: RepositoryContext,
+    customerId: string,
+    targetDate: string,
+    actorId?: string,
+  ): Promise<void> {
+    const current = await repos.customers.resolveCurrentInformation(customerId, targetDate);
+    if (!current) return;
+    await repos.customers.updateFields(
+      customerId,
+      {
+        clinic_name: current.clinicName,
+        postal_code: current.postalCode,
+        address: current.address,
+        tel: current.tel,
+      },
+      actorId,
+    );
+  }
+
+  private async insertDoctorHistory(
+    repos: RepositoryContext,
+    doctorId: string,
+    values: {
+      displayName: string;
+      address: string | null;
+      tel: string | null;
+      validFrom: string;
+      validTo: string | null;
+    },
+    actor: Actor,
+  ) {
+    const existing = await repos.customers.listDoctorInformationHistories(doctorId, true, true);
+    const openPrior = existing
+      .filter(
+        (history) =>
+          history.isActive && history.validTo === null && history.validFrom <= values.validFrom,
+      )
+      .sort((a, b) => b.validFrom.localeCompare(a.validFrom))[0];
+    if (openPrior && openPrior.validFrom >= values.validFrom) {
+      throw new PeriodOverlapError();
+    }
+    this.ensureNoOverlap(
+      existing.filter((history) => history.id !== openPrior?.id),
+      values,
+    );
+    if (openPrior) {
+      await repos.customers.updateDoctorInformationHistory(
+        openPrior.id,
+        {
+          displayName: openPrior.displayName,
+          address: openPrior.address,
+          tel: openPrior.tel,
+          validFrom: openPrior.validFrom,
+          validTo: addDays(values.validFrom, -1),
+        },
+        actor.id,
+      );
+    }
+    const history: DoctorInformationHistoryEntity = {
+      id: randomUUID(),
+      doctorId,
+      displayName: values.displayName,
+      address: values.address,
+      tel: values.tel,
+      validFrom: values.validFrom,
+      validTo: values.validTo,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await repos.customers.createDoctorInformationHistory(history, actor.id);
+    await this.syncDoctorCompat(repos, doctorId, todayInTokyo(), actor.id);
+    return ensureFound(
+      await repos.customers.findDoctorInformationHistory(history.id),
+      '履歴',
+      history.id,
+    );
+  }
+
+  private async syncDoctorCompat(
+    repos: RepositoryContext,
+    doctorId: string,
+    targetDate: string,
+    actorId?: string,
+  ): Promise<void> {
+    const current = await repos.customers.resolveCurrentDoctorInformation(doctorId, targetDate);
+    if (!current) return;
+    await repos.customers.updateDoctor(
+      doctorId,
+      { displayName: current.displayName, address: current.address, tel: current.tel },
+      actorId,
+    );
   }
 
   private decodeImage(input:{mimeType:string;dataBase64:string}):Buffer {
@@ -131,6 +733,131 @@ export class MasterDataService {
     },actor);
   }
 
+  async updateDoctor(
+    doctorId: string,
+    input: Partial<Omit<DoctorEntity, 'id' | 'customerId' | 'images'>> & {
+      effectiveFrom?: string;
+      effectiveTo?: string | null;
+      expectedUpdatedAt?: string;
+    },
+    actor: Actor,
+  ): Promise<DoctorEntity> {
+    return this.uow.run(async (repos) => {
+      const current = ensureFound(await repos.customers.findDoctor(doctorId), '医師', doctorId);
+      const { effectiveFrom, effectiveTo, expectedUpdatedAt, ...changes } = input;
+      void expectedUpdatedAt;
+      const next = { ...current, ...changes };
+      const historyChanged =
+        (changes.displayName !== undefined && next.displayName !== current.displayName) ||
+        (changes.address !== undefined && (next.address ?? null) !== (current.address ?? null)) ||
+        (changes.tel !== undefined && (next.tel ?? null) !== (current.tel ?? null));
+      await repos.customers.updateDoctor(doctorId, changes, actor.id);
+      if (historyChanged) {
+        if (!effectiveFrom) {
+          throw new ValidationError(
+            '医師名・医師住所・電話番号を変更する場合は適用開始日を入力してください',
+            { effectiveFrom: '必須' },
+          );
+        }
+        await this.insertDoctorHistory(
+          repos,
+          doctorId,
+          {
+            displayName: next.displayName,
+            address: next.address ?? null,
+            tel: next.tel ?? null,
+            validFrom: effectiveFrom,
+            validTo: effectiveTo ?? null,
+          },
+          actor,
+        );
+      }
+      return ensureFound(await repos.customers.findDoctor(doctorId), '医師', doctorId);
+    }, actor);
+  }
+
+  async listDoctorInformationHistories(doctorId: string, includeInactive: boolean) {
+    ensureFound(await this.uow.repos.customers.findDoctor(doctorId), '医師', doctorId);
+    return this.uow.repos.customers.listDoctorInformationHistories(doctorId, includeInactive);
+  }
+
+  async createDoctorInformationHistory(doctorId: string, input: DoctorHistoryInput, actor: Actor) {
+    this.assertPeriod(input.validFrom, input.validTo);
+    return this.uow.run(async (repos) => {
+      const doctor = ensureFound(await repos.customers.findDoctor(doctorId), '医師', doctorId);
+      const current = await repos.customers.resolveCurrentDoctorInformation(doctorId, todayInTokyo());
+      return this.insertDoctorHistory(
+        repos,
+        doctorId,
+        {
+          displayName: input.displayName?.trim() ?? current?.displayName ?? doctor.displayName,
+          address: input.address === undefined ? (current?.address ?? doctor.address) : input.address,
+          tel: input.tel === undefined ? (current?.tel ?? doctor.tel) : input.tel,
+          validFrom: input.validFrom,
+          validTo: input.validTo ?? null,
+        },
+        actor,
+      );
+    }, actor);
+  }
+
+  async updateDoctorInformationHistory(
+    doctorId: string,
+    historyId: string,
+    input: DoctorHistoryInput,
+    actor: Actor,
+  ) {
+    this.assertPeriod(input.validFrom, input.validTo);
+    return this.uow.run(async (repos) => {
+      ensureFound(await repos.customers.findDoctor(doctorId), '医師', doctorId);
+      const histories = await repos.customers.listDoctorInformationHistories(doctorId, true, true);
+      const target = histories.find((history) => history.id === historyId);
+      if (!target || target.doctorId !== doctorId) {
+        throw new HistoryNotFoundError();
+      }
+      if (input.expectedUpdatedAt && input.expectedUpdatedAt !== target.updatedAt) {
+        throw new ConcurrentUpdateError();
+      }
+      const values = {
+        displayName: input.displayName?.trim() ?? target.displayName,
+        address: input.address === undefined ? target.address : input.address,
+        tel: input.tel === undefined ? target.tel : input.tel,
+      };
+      this.ensureNoOverlap(histories, {
+        id: historyId,
+        validFrom: input.validFrom,
+        validTo: input.validTo ?? null,
+      });
+      await repos.customers.updateDoctorInformationHistory(
+        historyId,
+        { ...values, validFrom: input.validFrom, validTo: input.validTo ?? null },
+        actor.id,
+      );
+      await this.syncDoctorCompat(repos, doctorId, todayInTokyo(), actor.id);
+      return ensureFound(
+        await repos.customers.findDoctorInformationHistory(historyId),
+        '履歴',
+        historyId,
+      );
+    }, actor);
+  }
+
+  async deleteDoctorInformationHistory(doctorId: string, historyId: string, actor: Actor): Promise<void> {
+    await this.uow.run(async (repos) => {
+      ensureFound(await repos.customers.findDoctor(doctorId), '医師', doctorId);
+      const histories = await repos.customers.listDoctorInformationHistories(doctorId, true, true);
+      const target = histories.find((history) => history.id === historyId);
+      if (!target || target.doctorId !== doctorId || !target.isActive) {
+        throw new HistoryNotFoundError();
+      }
+      if ((await repos.customers.countActiveDoctorHistories(doctorId)) <= 1) {
+        throw new CurrentHistoryRequiredError();
+      }
+      await repos.customers.deactivateDoctorInformationHistory(historyId, actor.id);
+      await this.syncDoctorCompat(repos, doctorId, todayInTokyo(), actor.id);
+    }, actor);
+  }
+
   async listProducts(): Promise<ProductEntity[]> {
     return this.uow.repos.products.listActive();
   }
@@ -140,6 +867,69 @@ export class MasterDataService {
     const keyword = search.trim();
     if (!keyword) return [];
     return this.uow.repos.products.search(keyword, Math.min(Math.max(limit, 1), 100));
+  }
+
+  async searchOrderProducts(input: {
+    customerId: string;
+    productName?: string;
+    date?: string;
+    limit?: number;
+    offset?: number;
+  }) {
+    const date = input.date ?? todayInTokyo();
+    if (!isValidDateString(date)) {
+      throw new ValidationError('適用日がYYYY-MM-DD形式で入力されていません', { date });
+    }
+    const customer = ensureFound(
+      await this.uow.repos.customers.findById(input.customerId),
+      '顧客',
+      input.customerId,
+    );
+    const limit = Math.min(Math.max(Math.trunc(input.limit ?? 50), 1), 100);
+    const offset = Math.max(Math.trunc(input.offset ?? 0), 0);
+    const page = await this.uow.repos.products.searchPage(
+      input.productName?.trim() ?? '',
+      limit,
+      offset,
+    );
+    const items: OrderProductItem[] = [];
+    for (const product of page.items) {
+      const base = {
+        productId: product.id,
+        productCode: product.productCode,
+        productName: product.productName,
+        modelNo: product.modelNo,
+        specNote: product.specNote,
+        unit: product.unit,
+        packQty: product.packQty,
+      };
+      try {
+        const resolved = await this.priceService.resolveDetailedWith(
+          this.uow.repos,
+          customer.id,
+          product.id,
+          date,
+        );
+        items.push({
+          ...base,
+          unitPrice: resolved.unitPrice,
+          listUnitPrice: resolved.listUnitPrice,
+          discountRate: resolved.discountRate,
+          priceSource: resolved.source,
+          selectable: true,
+        });
+      } catch {
+        items.push({
+          ...base,
+          unitPrice: null,
+          listUnitPrice: null,
+          discountRate: null,
+          priceSource: null,
+          selectable: false,
+        });
+      }
+    }
+    return { items, total: page.total, limit, offset, customerId: customer.id, date };
   }
 
   async resolvePrice(

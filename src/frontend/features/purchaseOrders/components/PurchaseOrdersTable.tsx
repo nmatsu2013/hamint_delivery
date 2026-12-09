@@ -6,10 +6,12 @@ export function PurchaseOrdersTable({
   items,
   showAmount,
   onEdit,
+  onDelete,
 }: {
   items: PurchaseOrderSummary[];
   showAmount: boolean;
   onEdit?: (po: PurchaseOrderSummary) => void;
+  onDelete?: (po: PurchaseOrderSummary) => void;
 }) {
   if (items.length === 0) {
     return <div className="empty-state">発注はまだありません</div>;
@@ -20,6 +22,7 @@ export function PurchaseOrdersTable({
         <thead>
           <tr>
             <th>発注番号</th>
+            <th>受注番号</th>
             <th>仕入先</th>
             <th>発注日</th>
             <th>納期回答</th>
@@ -29,13 +32,14 @@ export function PurchaseOrdersTable({
             <th className="align-right">明細</th>
             <th className="align-right">数量</th>
             {showAmount ? <th className="align-right">金額</th> : null}
-            {onEdit ? <th /> : null}
+            {onEdit || onDelete ? <th /> : null}
           </tr>
         </thead>
         <tbody>
           {items.map((po) => (
             <tr key={po.id}>
               <td className="mono">{po.poNo}</td>
+              <td className="mono">{po.salesOrderNo ?? '—'}</td>
               <td>{po.supplierName}</td>
               <td className="nowrap">{formatDate(po.orderedDate)}</td>
               <td className="nowrap">{formatDate(po.promisedDate)}</td>
@@ -51,15 +55,28 @@ export function PurchaseOrdersTable({
                   {formatCurrency(po.totalAmount, po.currency)}
                 </td>
               ) : null}
-              {onEdit ? (
+              {onEdit || onDelete ? (
                 <td className="align-right">
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => onEdit(po)}
-                  >
-                    梱包編集
-                  </button>
+                  <div className="inline" style={{ gap: 6, justifyContent: 'flex-end' }}>
+                    {onEdit ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        onClick={() => onEdit(po)}
+                      >
+                        編集
+                      </button>
+                    ) : null}
+                    {onDelete ? (
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => onDelete(po)}
+                      >
+                        削除
+                      </button>
+                    ) : null}
+                  </div>
                 </td>
               ) : null}
             </tr>

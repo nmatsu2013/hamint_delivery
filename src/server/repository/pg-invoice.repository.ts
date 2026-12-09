@@ -1,6 +1,6 @@
-import { BusinessRuleViolationError } from '../domain/errors/domain.error.js';
 import type {
   InvoiceEntity,
+  InvoiceAmountHistoryEntity,
   InvoiceLineEntity,
   InvoicePaymentStatusHistoryEntity,
   InvoiceSummaryEntity,
@@ -8,10 +8,16 @@ import type {
   UpdateInvoiceSendingInput,
 } from '../domain/entities/invoice.entity.js';
 import {
-  normalizeInvoiceStatus,
   normalizeSalesOrderLineStatus,
 } from '../domain/entities/status-mapper.js';
-import { PAYMENT_STATUS_LABEL, type InvoiceStatus, type InvoiceType, type PaymentStatus } from '../domain/entities/status.js';
+import {
+  INVOICE_STATUS,
+  PAYMENT_STATUS,
+  PAYMENT_STATUS_LABEL,
+  type InvoiceStatus,
+  type InvoiceType,
+  type PaymentStatus,
+} from '../domain/entities/status.js';
 import type {
   IInvoiceRepository,
   InvoiceListParams,
@@ -34,6 +40,7 @@ interface InvoiceRow {
   sent_date: string | null;
   send_method: string | null;
   payment_notified_date: string | null;
+  payment_alert_date: string | null;
   document_url: string | null;
   amount: string;
   currency: string;
@@ -45,10 +52,12 @@ interface InvoiceRow {
 }
 
 const SENDING_COLUMNS = {
+  amount: 'amount',
   sentDate: 'sent_date',
   sendMethod: 'send_method',
   documentUrl: 'document_url',
   paymentNotifiedDate: 'payment_notified_date',
+  paymentAlertDate: 'payment_alert_date',
   dueDate: 'due_date',
 } as const;
 
@@ -172,6 +181,20 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       (total, payment) => total + toNumber(payment.paid_amount),
       0,
     );
+    const amount = toNumber(row.amount);
+    const isFullyPaid = amount > 0 && paidAmount >= amount;
+    const effectiveStatus = isFullyPaid
+      ? INVOICE_STATUS.PAID
+      : paidAmount > 0
+        ? INVOICE_STATUS.PARTIALLY_PAID
+        : row.status === INVOICE_STATUS.UNBILLED
+          ? INVOICE_STATUS.UNBILLED
+          : INVOICE_STATUS.ISSUED;
+    const effectivePaymentStatus = isFullyPaid
+      ? PAYMENT_STATUS.PAID
+      : row.payment_status === PAYMENT_STATUS.PAID
+        ? PAYMENT_STATUS.UNPAID
+        : row.payment_status;
     const salesOrderIds = await this.findOrderIdsByInvoiceId(row.id);
     const invoiceType = (row.invoice_type === 'monthly' ? 'monthly' : 'per_order') as InvoiceType;
     return {
@@ -188,17 +211,17 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       sendMethod: row.send_method,
       paymentNotifiedDate: row.payment_notified_date,
       documentUrl: row.document_url,
-      paymentAlertDate: row.sent_date ? addDays(row.sent_date, 7) : null,
-      amount: toNumber(row.amount),
+      paymentAlertDate: row.payment_alert_date ?? (row.sent_date ? addDays(row.sent_date, 7) : null),
+      amount,
       currency: row.currency,
-      status: normalizeInvoiceStatus(row.status),
-      paymentStatus: row.payment_status,
-      paymentStatusLabel: PAYMENT_STATUS_LABEL[row.payment_status],
+      status: effectiveStatus,
+      paymentStatus: effectivePaymentStatus,
+      paymentStatusLabel: PAYMENT_STATUS_LABEL[effectivePaymentStatus],
       isActive: row.is_active,
       lines: lineResult.rows.map(mapInvoiceLine),
       payments: paymentResult.rows.map(mapPayment),
       paidAmount,
-      unpaidAmount: Math.max(toNumber(row.amount) - paidAmount, 0),
+      unpaidAmount: Math.max(amount - paidAmount, 0),
       salesOrderIds,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
@@ -380,6 +403,40 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       paymentImportRowId:row.payment_import_row_id, createdAt:row.created_at, createdBy:row.created_by }));
   }
 
+  async saveAmountHistory(history: InvoiceAmountHistoryEntity): Promise<void> {
+    await this.db.query(
+      `insert into invoice_amount_history
+        (id, invoice_id, previous_amount, new_amount, currency, note, changed_at, changed_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [history.id, history.invoiceId, history.previousAmount, history.newAmount, history.currency,
+       history.note, history.changedAt, history.changedBy],
+    );
+  }
+
+  async listAmountHistory(invoiceId: string): Promise<InvoiceAmountHistoryEntity[]> {
+    const result = await this.db.query<{
+      id:string; invoice_id:string; previous_amount:string; new_amount:string; currency:string;
+      note:string|null; changed_at:string; changed_by_name:string|null;
+    }>(
+      `select h.id, h.invoice_id, h.previous_amount, h.new_amount, h.currency, h.note, h.changed_at,
+              coalesce(u.display_name, u.login_id, h.changed_by::text) as changed_by_name
+       from invoice_amount_history h
+       left join app_users u on u.id = h.changed_by
+       where h.invoice_id = $1 order by h.changed_at desc, h.id desc`,
+      [invoiceId],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      invoiceId: row.invoice_id,
+      previousAmount: toNumber(row.previous_amount),
+      newAmount: toNumber(row.new_amount),
+      currency: row.currency,
+      note: row.note,
+      changedAt: row.changed_at,
+      changedBy: row.changed_by_name,
+    }));
+  }
+
   async updateSending(
     id: string,
     input: UpdateInvoiceSendingInput,
@@ -493,6 +550,19 @@ export class PgInvoiceRepository implements IInvoiceRepository {
     const items = result.rows.map((row) => {
       const amount = toNumber(row.amount);
       const paidAmount = toNumber(row.paid_amount);
+      const isFullyPaid = amount > 0 && paidAmount >= amount;
+      const status = isFullyPaid
+        ? INVOICE_STATUS.PAID
+        : paidAmount > 0
+          ? INVOICE_STATUS.PARTIALLY_PAID
+          : row.status === INVOICE_STATUS.UNBILLED
+            ? INVOICE_STATUS.UNBILLED
+            : INVOICE_STATUS.ISSUED;
+      const paymentStatus = isFullyPaid
+        ? PAYMENT_STATUS.PAID
+        : row.payment_status === PAYMENT_STATUS.PAID
+          ? PAYMENT_STATUS.UNPAID
+          : row.payment_status;
       const invoiceType = (row.invoice_type === 'monthly' ? 'monthly' : 'per_order') as InvoiceType;
       return {
         id: row.id,
@@ -505,13 +575,13 @@ export class PgInvoiceRepository implements IInvoiceRepository {
         sentDate: row.sent_date,
         sendMethod: row.send_method,
         paymentNotifiedDate: row.payment_notified_date,
-        paymentAlertDate: row.sent_date ? addDays(row.sent_date, 7) : null,
+        paymentAlertDate: row.payment_alert_date ?? (row.sent_date ? addDays(row.sent_date, 7) : null),
         documentUrl: row.document_url,
         amount,
         currency: row.currency,
-        status: normalizeInvoiceStatus(row.status) as InvoiceStatus,
-        paymentStatus: row.payment_status,
-        paymentStatusLabel: PAYMENT_STATUS_LABEL[row.payment_status],
+        status: status as InvoiceStatus,
+        paymentStatus,
+        paymentStatusLabel: PAYMENT_STATUS_LABEL[paymentStatus],
         paidAmount,
         unpaidAmount: Math.max(amount - paidAmount, 0),
         orderNos: row.order_nos ?? [],
@@ -528,9 +598,24 @@ export class PgInvoiceRepository implements IInvoiceRepository {
     return toNumber(result.rows[0]?.count);
   }
 
-  async delete(_id: string): Promise<void> {
-    throw new BusinessRuleViolationError(
-      '確定済みの請求は削除できません。訂正は履歴を残して行ってください。',
+  async delete(id: string, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update payments
+       set is_active = false, updated_by = $2
+       where invoice_id = $1 and is_active`,
+      [id, actorId ?? null],
+    );
+    await this.db.query(
+      `update invoice_lines
+       set is_active = false, updated_by = $2
+       where invoice_id = $1 and is_active`,
+      [id, actorId ?? null],
+    );
+    await this.db.query(
+      `update invoices
+       set is_active = false, updated_by = $2
+       where id = $1 and is_active`,
+      [id, actorId ?? null],
     );
   }
 }

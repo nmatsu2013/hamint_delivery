@@ -69,6 +69,11 @@ export class BillingService {
     return ensureFound(await this.uow.repos.invoices.findById(id), '請求', id);
   }
 
+  async getAmountHistory(id: string) {
+    ensureFound(await this.uow.repos.invoices.findById(id), '請求', id);
+    return this.uow.repos.invoices.listAmountHistory(id);
+  }
+
   /** 前請求対応：受注単位（月締め以外の顧客）の請求を作成する。 */
   async createInvoice(input: CreateInvoiceInput, actor: Actor): Promise<InvoiceEntity> {
     if (input.invoiceDate && !isValidDateString(input.invoiceDate)) {
@@ -254,8 +259,12 @@ export class BillingService {
     input: UpdateInvoiceSendingInput,
     actor: Actor,
   ): Promise<InvoiceEntity> {
+    if (input.amount !== undefined && (!Number.isFinite(input.amount) || input.amount <= 0)) {
+      throw new ValidationError('請求額は0より大きい金額を入力してください');
+    }
     ensureOptionalDate(input.sentDate, '送付日');
     ensureOptionalDate(input.paymentNotifiedDate, '入金通知日');
+    ensureOptionalDate(input.paymentAlertDate, 'アラート日');
     ensureOptionalDate(input.dueDate, '支払期限');
 
     let documentUrl = normalizeText(input.documentUrl);
@@ -274,6 +283,12 @@ export class BillingService {
 
     return this.uow.run(async (repos) => {
       const invoice = ensureFound(await repos.invoices.findById(id), '請求', id);
+      if (input.amount !== undefined) {
+        const totalPaid = await repos.invoices.getTotalPaidAmount(id);
+        if (input.amount < totalPaid) {
+          throw new BusinessRuleViolationError('請求額を入金済金額より小さくすることはできません');
+        }
+      }
       const sendMethod = await normalizeOptionValue(
         repos,
         'invoice_send_method',
@@ -293,14 +308,28 @@ export class BillingService {
       await repos.invoices.updateSending(
         id,
         {
+          amount: input.amount,
           sentDate: input.sentDate,
           sendMethod,
           documentUrl,
           paymentNotifiedDate: input.paymentNotifiedDate,
+          paymentAlertDate: input.paymentAlertDate,
           dueDate,
         },
         actor.id,
       );
+      if (input.amount !== undefined && input.amount !== invoice.amount) {
+        await repos.invoices.saveAmountHistory({
+          id: randomUUID(),
+          invoiceId: id,
+          previousAmount: invoice.amount,
+          newAmount: input.amount,
+          currency: invoice.currency,
+          note: '請求編集画面から変更',
+          changedAt: new Date().toISOString(),
+          changedBy: actor.id,
+        });
+      }
       return ensureFound(await repos.invoices.findById(id), '請求', id);
     }, actor);
   }
@@ -380,6 +409,13 @@ export class BillingService {
       if (!input.correction && !canTransitionPaymentStatus(invoice.paymentStatus, input.toStatus)) {
         throw new BusinessRuleViolationError('この入金状態には変更できません');
       }
+      const totalPaid = await repos.invoices.getTotalPaidAmount(id);
+      if (input.toStatus === PAYMENT_STATUS.PAID && totalPaid < invoice.amount) {
+        throw new BusinessRuleViolationError('入金合計が請求金額に達していないため、入金済みにできません');
+      }
+      if (input.toStatus !== PAYMENT_STATUS.PAID && totalPaid >= invoice.amount) {
+        throw new BusinessRuleViolationError('請求金額の全額が入金済みのため、未入金または保留には変更できません');
+      }
       await repos.invoices.updatePaymentStatus(id, input.toStatus, changedOn, actor.id);
       await repos.invoices.savePaymentStatusHistory({
         id: randomUUID(), invoiceId:id, fromStatus:invoice.paymentStatus, toStatus:input.toStatus,
@@ -387,15 +423,16 @@ export class BillingService {
         paymentImportRowId:input.paymentImportRowId ?? null, createdAt:new Date().toISOString(), createdBy:actor.id,
       });
       if (input.toStatus === PAYMENT_STATUS.PAID) {
-        const totalPaid = await repos.invoices.getTotalPaidAmount(id);
-        if (totalPaid < invoice.amount) {
-          await repos.invoices.savePayment({ id:randomUUID(), invoiceId:id, paidDate:changedOn,
-            paidAmount:invoice.amount - totalPaid, currency:invoice.currency, method:null, fee:null, isActive:true });
-        }
         await repos.invoices.updateStatus(id, INVOICE_STATUS.PAID, actor.id);
         for (const orderId of await repos.invoices.findOrderIdsByInvoiceId(id)) {
           await completeOrderIfPaidAndDelivered(repos, orderId, actor.id);
         }
+      } else {
+        await repos.invoices.updateStatus(
+          id,
+          totalPaid > 0 ? INVOICE_STATUS.PARTIALLY_PAID : INVOICE_STATUS.ISSUED,
+          actor.id,
+        );
       }
       return ensureFound(await repos.invoices.findById(id), '請求', id);
     }, actor);
@@ -408,8 +445,11 @@ export class BillingService {
     return Math.max(invoice.amount - totalPaid, 0);
   }
 
-  /** AT-27: 確定済み請求の物理削除は拒否される。 */
-  async deleteInvoice(id: string): Promise<void> {
-    await this.uow.repos.invoices.delete(id);
+  /** 請求・請求明細・入金を監査可能な論理削除にする。 */
+  async deleteInvoice(id: string, actor: Actor): Promise<void> {
+    await this.uow.run(async (repos) => {
+      ensureFound(await repos.invoices.findById(id), '請求', id);
+      await repos.invoices.delete(id, actor.id);
+    }, actor);
   }
 }

@@ -13,6 +13,8 @@ export interface SalesOrderLineEntity {
   supplierId?: string;
   quantity: number;
   unitPrice: number;
+  supplierUnitCost?: number | null;
+  supplierCurrency?: string | null;
   listUnitPrice?: number | null;
   discountRate?: number | null;
   priceSource?: 'customer_price'|'discount_rate'|'standard'|'manual'|null;

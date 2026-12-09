@@ -65,6 +65,23 @@ export const UpdatePurchaseOrderManagementSchema = z.object({
   payoneerSubmittedDate: dateString.nullable().optional(),
 });
 
+export const UpdatePurchaseOrderSchema = z.object({
+  supplierId: z.string().uuid(),
+  orderedDate: dateString,
+  promisedDate: dateString.nullable(),
+  status: z.enum(['下書き', '発注済', '一部入荷', '入荷完了', '取消']),
+  currency: z.string().regex(/^[A-Z]{3}$/, '通貨は3文字の英大文字で入力してください'),
+  note: z.string().max(2000).nullable(),
+  boxStatus: z.string().nullable(),
+  packingListStatus: z.string().nullable(),
+  payoneerSubmittedDate: dateString.nullable(),
+  lines: z.array(z.object({
+    id: z.string().uuid(),
+    quantity: z.number().int().positive('数量は1以上で入力してください'),
+    unitCost: z.number().min(0, '仕入単価は0以上で入力してください'),
+  })).min(1, '発注明細は1件以上必要です'),
+});
+
 export const CreateInternationalShipmentSchema = z.object({
   purchaseOrderId: z.string().uuid(),
   carrier: z.string().min(1, '配送業者は必須です'),
@@ -147,6 +164,7 @@ export const CreateMonthlyInvoiceSchema = z.object({
 });
 
 export const UpdateInvoiceSendingSchema = z.object({
+  amount: z.number().positive('請求額は0より大きい金額を入力してください').optional(),
   sentDate: nullableDate,
   sendMethod: nullableText,
   documentUrl: z
@@ -159,6 +177,7 @@ export const UpdateInvoiceSendingSchema = z.object({
     .nullable()
     .optional(),
   paymentNotifiedDate: nullableDate,
+  paymentAlertDate: nullableDate,
   dueDate: nullableDate,
 });
 
@@ -190,6 +209,94 @@ export const CreateCustomerAliasSchema = z.object({
 });
 export const UpdateCustomerAliasSchema = z.object({
   alias:z.string().trim().min(1).optional(), aliasKind:z.enum(['ja','en','kana','variant','transfer']).optional(), isActive:z.boolean().optional(),
+});
+
+export const CreateCustomerAddressSchema = z.object({
+  shipToName: z.string().trim().min(1, '配送先名を入力してください').max(200),
+  postalCode: z.string().trim().min(1, '郵便番号を入力してください').max(20),
+  address: z.string().trim().min(1, '住所を入力してください').max(500),
+  recipient: z.string().trim().max(200).nullable().optional().default(null),
+  tel: z.string().trim().min(1, '電話番号を入力してください').max(50),
+  deliveryNote: z.string().trim().max(1000).nullable().optional().default(null),
+  isDefault: z.boolean().optional().default(false),
+});
+
+export const CreateCustomerSchema = z.object({
+  customerCode: z.string().trim().min(1, '顧客コードを入力してください').max(50),
+  clinicName: z.string().trim().min(1, 'クリニック名を入力してください').max(200),
+  clinicNameKana: z.string().trim().max(200).nullable().optional().default(null),
+  postalCode: z.string().trim().min(1, '郵便番号を入力してください').max(20),
+  address: z.string().trim().min(1, 'クリニック住所を入力してください').max(500),
+  tel: z.string().trim().max(50).nullable().optional().default(null),
+  fax: z.string().trim().max(50).nullable().optional().default(null),
+  email: z.string().trim().email('メール形式が不正です').max(200).nullable().optional().default(null),
+  billingCycle: z.enum(['per_order', 'monthly']).default('per_order'),
+  closingDay: z.number().int().min(1).max(31).nullable().optional().default(null),
+  paymentTerms: z.string().trim().max(200).nullable().optional().default(null),
+  licenseInfo: z.string().trim().max(2000).nullable().optional().default(null),
+  note: z.string().trim().max(2000).nullable().optional().default(null),
+  effectiveFrom: dateString,
+  effectiveTo: dateString.nullable().optional().default(null),
+  defaultAddress: CreateCustomerAddressSchema,
+});
+
+export const UpdateCustomerSchema = z.object({
+  customerCode: z.string().trim().min(1).max(50).optional(),
+  clinicName: z.string().trim().min(1).max(200).optional(),
+  clinicNameKana: z.string().trim().max(200).nullable().optional(),
+  postalCode: z.string().trim().min(1).max(20).optional(),
+  address: z.string().trim().min(1).max(500).optional(),
+  tel: z.string().trim().max(50).nullable().optional(),
+  fax: z.string().trim().max(50).nullable().optional(),
+  email: z.string().trim().email('メール形式が不正です').max(200).nullable().optional(),
+  billingCycle: z.enum(['per_order', 'monthly']).optional(),
+  closingDay: z.number().int().min(1).max(31).nullable().optional(),
+  paymentTerms: z.string().trim().max(200).nullable().optional(),
+  licenseInfo: z.string().trim().max(2000).nullable().optional(),
+  note: z.string().trim().max(2000).nullable().optional(),
+  effectiveFrom: dateString.optional(),
+  effectiveTo: dateString.nullable().optional(),
+  expectedUpdatedAt: z.string().optional(),
+});
+
+export const CustomerHistorySchema = z.object({
+  clinicName: z.string().trim().min(1).max(200).optional(),
+  postalCode: z.string().trim().min(1).max(20).optional(),
+  address: z.string().trim().min(1).max(500).optional(),
+  tel: z.string().trim().max(50).nullable().optional(),
+  validFrom: dateString,
+  validTo: dateString.nullable().optional().default(null),
+  expectedUpdatedAt: z.string().optional(),
+});
+
+export const UpdateDoctorSchema = z.object({
+  displayName: z.string().trim().min(1).max(100).optional(),
+  displayNameKana: z.string().trim().max(200).nullable().optional(),
+  department: z.string().trim().max(100).nullable().optional(),
+  email: z.string().trim().email('メール形式が不正です').max(200).nullable().optional(),
+  tel: z.string().trim().max(50).nullable().optional(),
+  address: z.string().trim().max(500).nullable().optional(),
+  profile: z.string().trim().max(4000).nullable().optional(),
+  affiliations: z.string().trim().max(1000).nullable().optional(),
+  qualifications: z.string().trim().max(1000).nullable().optional(),
+  specialty: z.string().trim().max(1000).nullable().optional(),
+  treatmentStyle: z.string().trim().max(1000).nullable().optional(),
+  message: z.string().trim().max(4000).nullable().optional(),
+  employeeIdentifier: z.string().trim().max(200).nullable().optional(),
+  employeeNumber: z.string().trim().max(200).nullable().optional(),
+  status: z.string().trim().min(1).max(30).optional(),
+  effectiveFrom: dateString.optional(),
+  effectiveTo: dateString.nullable().optional(),
+  expectedUpdatedAt: z.string().optional(),
+});
+
+export const DoctorHistorySchema = z.object({
+  displayName: z.string().trim().min(1).max(100).optional(),
+  address: z.string().trim().max(500).nullable().optional(),
+  tel: z.string().trim().max(50).nullable().optional(),
+  validFrom: dateString,
+  validTo: dateString.nullable().optional().default(null),
+  expectedUpdatedAt: z.string().optional(),
 });
 
 export const CreateImportApplicationSchema = z.object({
@@ -234,6 +341,13 @@ export const UpdateImportApplicationStatusSchema = z.object({
   importConsumptionTax: z.number().min(0).optional(),
   customsFee: z.number().min(0).optional(),
   otherCosts: z.number().min(0).optional(),
+  applicationTypeId: z.string().uuid().optional(),
+  fees: z.array(z.object({
+    feeTypeId: z.string().uuid(),
+    amount: z.number().min(0),
+    rate: z.number().min(0).nullable().optional(),
+    currency: z.string().regex(/^[A-Z]{3}$/),
+  })).optional(),
 });
 
 export type CreateSalesOrderDto = z.infer<typeof CreateSalesOrderSchema>;

@@ -45,6 +45,8 @@ export function updateImportApplicationStatus(
     importConsumptionTax?: number;
     customsFee?: number;
     otherCosts?: number;
+    applicationTypeId?: string;
+    fees?: Array<{ feeTypeId: string; amount: number; rate?: number | null; currency: string }>;
   },
 ) {
   return api.patch<ImportApplication>(`/import-applications/${id}/status`, payload);

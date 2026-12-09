@@ -50,6 +50,37 @@ export class ForbiddenError extends DomainError {
   constructor(message='この操作を行う権限がありません'){super(message,'FORBIDDEN');}
 }
 
+// ---- 顧客・医師の入力履歴 ----
+export class InvalidPeriodError extends DomainError {
+  constructor(message = '適用終了日は適用開始日以降を指定してください') {
+    super(message, 'INVALID_PERIOD');
+  }
+}
+
+export class HistoryNotFoundError extends DomainError {
+  constructor(message = '対象の履歴が見つかりません') {
+    super(message, 'HISTORY_NOT_FOUND');
+  }
+}
+
+export class PeriodOverlapError extends DomainError {
+  constructor(message = '有効期間が重複しています') {
+    super(message, 'PERIOD_OVERLAP');
+  }
+}
+
+export class CurrentHistoryRequiredError extends DomainError {
+  constructor(message = '適用中の情報は削除できません。先に新しい履歴を登録してください') {
+    super(message, 'CURRENT_HISTORY_REQUIRED');
+  }
+}
+
+export class ConcurrentUpdateError extends DomainError {
+  constructor(message = '他の利用者が先に更新しました。再読み込みしてください') {
+    super(message, 'CONCURRENT_UPDATE');
+  }
+}
+
 // ---- AI受注登録 ----
 
 export class AiFeatureDisabledError extends DomainError {

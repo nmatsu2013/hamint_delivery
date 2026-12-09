@@ -69,7 +69,7 @@ insert into supplier_contacts (supplier_id, contact_name, department, email, is_
 -- ---------------------------------------------------------------
 -- ④ 顧客と配送先
 -- ---------------------------------------------------------------
-insert into customers (customer_code, clinic_name, clinic_name_kana, postal_code, address, tel, closing_day, payment_terms, is_active) values ('C001', 'さくら美容クリニック', 'サクラビヨウクリニック', '000-0000', '東京都（サンプル住所）', '00-0000-0000', 31, '月末締め翌月末払い', true);
+insert into customers (customer_code, clinic_name, clinic_name_kana, postal_code, address, tel, closing_day, payment_terms, billing_cycle, is_active) values ('C001', 'さくら美容クリニック', 'サクラビヨウクリニック', '000-0000', '東京都（サンプル住所）', '00-0000-0000', 31, '月末締め翌月末払い', 'monthly', true);
 insert into customer_addresses (customer_id, ship_to_name, postal_code, address, recipient, tel, is_default) values ((select id from customers where customer_code='C001'), '本院', '000-0000', '東京都（サンプル住所・本院）', '[受取人]', '00-0000-0000', true);
 
 -- ---------------------------------------------------------------

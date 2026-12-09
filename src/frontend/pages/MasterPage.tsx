@@ -28,6 +28,7 @@ const CREATABLE_TABLES = new Set([
   'import_fee_types',
   'import_application_types',
   'customer_prices',
+  'customer_discount_rates',
   'option_values',
   'deal_types',
   'customs_brokers',
@@ -124,6 +125,7 @@ export function MasterPage() {
   const page = Number.isFinite(pageParam) && pageParam > 0 ? Math.floor(pageParam) : 1;
   const offset = (page - 1) * pageSize;
   const q = searchParams.get('q') ?? '';
+  const customerId = searchParams.get('customerId') ?? undefined;
   const isActiveParam = searchParams.get('isActive');
   const isActive = isActiveParam === 'true' ? true : isActiveParam === 'false' ? false : undefined;
   const sort = searchParams.get('sort') ?? undefined;
@@ -181,6 +183,7 @@ export function MasterPage() {
       'master-rows',
       selected?.name ?? 'none',
       q,
+      customerId,
       isActive,
       sort,
       order,
@@ -191,6 +194,7 @@ export function MasterPage() {
       const params: MasterRowsParams = {
         q: q || undefined,
         isActive,
+        customerId,
         sort,
         order,
         limit: pageSize,

@@ -12,6 +12,9 @@ import type {
 
 export interface SalesOrderQuery {
   customer?: string;
+  customerId?: string;
+  productId?: string;
+  requestedDate?: string;
   status?: string;
   orderDateFrom?: string;
   orderDateTo?: string;
@@ -26,6 +29,9 @@ export interface SalesOrderQuery {
 export function getSalesOrders(query: SalesOrderQuery = {}) {
   const params = new URLSearchParams();
   if (query.customer) params.set('customer', query.customer);
+  if (query.customerId) params.set('customerId', query.customerId);
+  if (query.productId) params.set('productId', query.productId);
+  if (query.requestedDate) params.set('requestedDate', query.requestedDate);
   if (query.status) params.set('status', query.status);
   if (query.orderDateFrom) params.set('orderDateFrom', query.orderDateFrom);
   if (query.orderDateTo) params.set('orderDateTo', query.orderDateTo);

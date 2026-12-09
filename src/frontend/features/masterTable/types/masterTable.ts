@@ -53,6 +53,7 @@ export interface MasterTableRowsResponse {
 export interface MasterRowsParams {
   q?: string;
   isActive?: boolean;
+  customerId?: string;
   sort?: string;
   order?: 'asc' | 'desc';
   limit: number;

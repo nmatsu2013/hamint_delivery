@@ -9,9 +9,12 @@ import { CsvTransferButtons } from '../components/CsvTransferButtons';
 import {
   createInvoice,
   createMonthlyInvoice,
+  deleteInvoice,
   getInvoice,
+  getInvoiceAmountHistory,
   getInvoices,
   recordPayment,
+  updateInvoicePaymentStatus,
   updateInvoiceSending,
 } from '../features/billing/api/billingApi';
 import { getCustomers } from '../features/master/api/masterApi';
@@ -27,6 +30,7 @@ export function BillingPage() {
   const [orderId, setOrderId] = useState(searchParams.get('orderId') ?? '');
   const [invoiceDate, setInvoiceDate] = useState(todayInputValue());
   const [dueDate, setDueDate] = useState('');
+  const [createMode, setCreateMode] = useState<'per_order' | 'monthly'>('per_order');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState(searchParams.get('invoiceId') ?? '');
   const [paidAmount, setPaidAmount] = useState(0);
   const [paidDate, setPaidDate] = useState(todayInputValue());
@@ -36,6 +40,7 @@ export function BillingPage() {
   const [error, setError] = useState<unknown>(null);
 
   // 絞り込みステート
+  const [filterOrderNo, setFilterOrderNo] = useState('');
   const [filterType, setFilterType] = useState<'' | 'per_order' | 'monthly'>('');
   const [filterMonth, setFilterMonth] = useState('');
   const [filterUnsent, setFilterUnsent] = useState(false);
@@ -48,12 +53,19 @@ export function BillingPage() {
   // 送付情報編集ステート
   const [editingSendingId, setEditingSendingId] = useState<string | null>(null);
   const [editingOriginalDueDate, setEditingOriginalDueDate] = useState<string | null>(null);
+  const [sendingInvoiceAmount, setSendingInvoiceAmount] = useState('');
   const [sentDate, setSentDate] = useState('');
   const [sendMethod, setSendMethod] = useState<string | null>(null);
   const [documentUrl, setDocumentUrl] = useState('');
   const [paymentNotifiedDate, setPaymentNotifiedDate] = useState('');
+  const [paymentAlertDate, setPaymentAlertDate] = useState('');
   const [sendingDueDate, setSendingDueDate] = useState('');
+  const [sendingPaidDate, setSendingPaidDate] = useState(todayInputValue());
+  const [sendingPaidAmount, setSendingPaidAmount] = useState('');
+  const [sendingPaymentStatus, setSendingPaymentStatus] = useState<'unpaid' | 'hold_normal' | 'paid'>('unpaid');
   const [sendingError, setSendingError] = useState<unknown>(null);
+  const [deletingInvoice, setDeletingInvoice] = useState<InvoiceSummary | null>(null);
+  const [historyInvoiceId, setHistoryInvoiceId] = useState('');
 
   const invoicesQuery = useQuery({
     queryKey: ['invoices', filterType, filterMonth, filterUnsent],
@@ -64,11 +76,16 @@ export function BillingPage() {
         unsent: filterUnsent ? true : undefined,
       }),
   });
-  const invoices = invoicesQuery.data?.items ?? [];
+  const invoices = (invoicesQuery.data?.items ?? []).filter(
+    (invoice) => !filterOrderNo || invoice.orderNos.includes(filterOrderNo),
+  );
   const ordersForBillingQuery = useQuery({
     queryKey: ['sales-orders', 'for-billing'],
     queryFn: () => getSalesOrders({ limit: 200 }),
   });
+  const billingOrders = (ordersForBillingQuery.data?.items ?? []).filter(
+    (order) => order.status !== '取消',
+  );
   const customersQuery = useQuery({
     queryKey: ['customers'],
     queryFn: getCustomers,
@@ -81,6 +98,11 @@ export function BillingPage() {
     queryKey: ['invoice', selectedInvoiceId],
     queryFn: () => getInvoice(selectedInvoiceId),
     enabled: Boolean(selectedInvoiceId),
+  });
+  const amountHistoryQuery = useQuery({
+    queryKey: ['invoice-amount-history', historyInvoiceId],
+    queryFn: () => getInvoiceAmountHistory(historyInvoiceId),
+    enabled: Boolean(historyInvoiceId),
   });
 
   useEffect(() => {
@@ -141,24 +163,70 @@ export function BillingPage() {
   });
 
   const updateSendingMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       if (!editingSendingId) throw new Error('請求が選択されていません');
+      const invoiceAmount = Number(sendingInvoiceAmount);
+      if (!Number.isFinite(invoiceAmount) || invoiceAmount <= 0) {
+        throw new Error('請求額は0より大きい金額を入力してください');
+      }
+      const enteredAmount = sendingPaidAmount.trim() === '' ? 0 : Number(sendingPaidAmount);
+      if (!Number.isFinite(enteredAmount) || enteredAmount < 0) {
+        throw new Error('入金金額は0以上で入力してください');
+      }
+      if (enteredAmount > 0 && !sendingPaidDate) {
+        throw new Error('入金日を入力してください');
+      }
+      const currentInvoice = invoices.find((invoice) => invoice.id === editingSendingId);
+      if (
+        sendingPaymentStatus === 'paid' &&
+        currentInvoice &&
+        currentInvoice.paidAmount + enteredAmount < currentInvoice.amount
+      ) {
+        throw new Error('入金済みにするには、請求金額に達する入金金額を入力してください');
+      }
       const nextDueDate =
         sendingDueDate !== ''
           ? sendingDueDate
           : editingOriginalDueDate === null
             ? undefined
             : null;
-      return updateInvoiceSending(editingSendingId, {
+      let invoice = await updateInvoiceSending(editingSendingId, {
+        amount: invoiceAmount,
         sentDate: sentDate || null,
         sendMethod,
         documentUrl: documentUrl || null,
         paymentNotifiedDate: paymentNotifiedDate || null,
+        paymentAlertDate: paymentAlertDate || null,
         dueDate: nextDueDate,
       });
+      const changedOn = sendingPaidDate || paymentNotifiedDate || todayInputValue();
+
+      if (sendingPaymentStatus !== 'paid' && invoice.paymentStatus !== sendingPaymentStatus) {
+        invoice = await updateInvoicePaymentStatus(editingSendingId, {
+          toStatus: sendingPaymentStatus,
+          changedOn,
+          correction: true,
+          note: '請求編集画面から入金状態を変更',
+        });
+      }
+      if (enteredAmount > 0) {
+        invoice = (await recordPayment(editingSendingId, {
+          paidAmount: enteredAmount,
+          paidDate: sendingPaidDate,
+        })).invoice;
+      }
+      if (sendingPaymentStatus === 'paid' && invoice.paymentStatus !== 'paid') {
+        invoice = await updateInvoicePaymentStatus(editingSendingId, {
+          toStatus: 'paid',
+          changedOn,
+          correction: true,
+          note: '請求編集画面から入金状態を変更',
+        });
+      }
+      return invoice;
     },
     onSuccess: (invoice) => {
-      setMessage(`請求 ${invoice.invoiceNo} の送付情報を更新しました`);
+      setMessage(`請求 ${invoice.invoiceNo} の送付・入金情報を更新しました`);
       setError(null);
       setSendingError(null);
       setEditingSendingId(null);
@@ -168,6 +236,19 @@ export function BillingPage() {
       setError(caught);
       setSendingError(caught);
     },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deleteInvoice(id),
+    onSuccess: () => {
+      const invoiceNo = deletingInvoice?.invoiceNo;
+      if (selectedInvoiceId === deletingInvoice?.id) setSelectedInvoiceId('');
+      setMessage(invoiceNo ? `請求 ${invoiceNo} を削除しました` : '請求を削除しました');
+      setError(null);
+      setDeletingInvoice(null);
+      invalidate();
+    },
+    onError: (caught) => setError(caught),
   });
 
   useEffect(() => {
@@ -189,11 +270,16 @@ export function BillingPage() {
   const startEditSending = (inv: InvoiceSummary) => {
     setEditingSendingId(inv.id);
     setEditingOriginalDueDate(inv.dueDate);
+    setSendingInvoiceAmount(String(inv.amount));
     setSentDate(inv.sentDate ?? '');
     setSendMethod(inv.sendMethod);
     setDocumentUrl(inv.documentUrl ?? '');
     setPaymentNotifiedDate(inv.paymentNotifiedDate ?? '');
+    setPaymentAlertDate(inv.paymentAlertDate ?? '');
     setSendingDueDate(inv.dueDate ?? '');
+    setSendingPaidDate(todayInputValue());
+    setSendingPaidAmount('');
+    setSendingPaymentStatus(inv.paymentStatus === 'paid' ? 'paid' : inv.paymentStatus.startsWith('hold_') ? 'hold_normal' : 'unpaid');
     setMessage(null);
     setError(null);
     setSendingError(null);
@@ -211,6 +297,13 @@ export function BillingPage() {
       invoiceDate: invoiceDate || undefined,
       dueDate: dueDate || undefined,
     });
+  };
+
+  const selectBillingOrder = (selectedOrderId: string) => {
+    setCreateMode('per_order');
+    setOrderId(selectedOrderId);
+    setMessage(null);
+    setError(null);
   };
 
   const submitPayment = () => {
@@ -242,154 +335,153 @@ export function BillingPage() {
 
       {message ? <SuccessAlert message={message} onDismiss={() => setMessage(null)} /> : null}
       {error ? <ErrorAlert error={error} /> : null}
-      <section className="card card-pad">
-          <h2 className="section-title">請求を作成（受注単位・前請求）</h2>
-          <div className="form-grid">
-            <div className="field span-2">
-              <label htmlFor="billingOrder">受注（取消以外）</label>
-              <select
-                id="billingOrder"
-                value={orderId}
-                onChange={(event) => setOrderId(event.target.value)}
-              >
-                <option value="">選択してください</option>
-                {(ordersForBillingQuery.data?.items ?? [])
-                  .filter((o) => o.status !== '取消')
-                  .map((order) => (
-                  <option key={order.id} value={order.id}>
-                    {order.orderNo}：{order.customerName}（
-                    {formatCurrency(order.totalAmount, order.currency)}）
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="invoiceDate">請求日</label>
-              <input
-                id="invoiceDate"
-                type="date"
-                value={invoiceDate}
-                onChange={(event) => setInvoiceDate(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="dueDate">支払期限（送付前は空でも可）</label>
-              <input
-                id="dueDate"
-                type="date"
-                value={dueDate}
-                onChange={(event) => setDueDate(event.target.value)}
-              />
-            </div>
+      <div className="billing-top-grid">
+      <section className="card billing-orders-card">
+        <div className="billing-orders-heading">
+          <div>
+            <h2 className="card-title">受注一覧</h2>
+            <p>請求を作成する受注を選択してください</p>
           </div>
-          <div className="inline" style={{ justifyContent: 'space-between', marginTop: 16 }}>
-            <span className="subtle">
-              税抜合計に10%の消費税を加算し、請求明細は税抜で保存します。
-            </span>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={createMutation.isPending}
-              onClick={submitInvoice}
-            >
-              {createMutation.isPending ? '作成中…' : '請求を作成'}
-            </button>
+          <span>{formatNumber(billingOrders.length)}件</span>
+        </div>
+        {ordersForBillingQuery.isLoading ? <LoadingState /> : null}
+        {ordersForBillingQuery.isError ? <div className="card-pad"><ErrorAlert error={ordersForBillingQuery.error} /></div> : null}
+        {ordersForBillingQuery.data ? (
+          <div className="billing-orders-table-wrap">
+            <table className="billing-orders-table">
+              <thead>
+                <tr>
+                  <th aria-label="選択" />
+                  <th>受注日</th>
+                  <th>受注番号</th>
+                  <th>顧客</th>
+                  <th>配送先</th>
+                  <th>主な製品</th>
+                  <th className="align-right">数量</th>
+                  <th className="align-right">金額（税抜）</th>
+                  <th>希望納期</th>
+                  <th>請求状態</th>
+                </tr>
+              </thead>
+              <tbody>
+                {billingOrders.map((order) => {
+                  const isSelected = order.id === orderId;
+                  return (
+                    <tr key={order.id} className={isSelected ? 'selected' : undefined}>
+                      <td className="billing-order-select-cell">
+                        <button
+                          type="button"
+                          className={isSelected ? 'btn btn-primary' : 'btn btn-secondary'}
+                          onClick={() => selectBillingOrder(order.id)}
+                          aria-pressed={isSelected}
+                        >
+                          {isSelected ? '選択中' : '選択'}
+                        </button>
+                      </td>
+                      <td className="nowrap">{formatDate(order.orderDate)}</td>
+                      <td className="mono nowrap">{order.orderNo}</td>
+                      <td className="billing-order-customer" title={order.customerName}>{order.customerName}</td>
+                      <td className="nowrap">{order.shipToName}</td>
+                      <td className="billing-order-product" title={order.mainProductName}>{order.mainProductName}</td>
+                      <td className="align-right nowrap">{formatNumber(order.quantity)}</td>
+                      <td className="align-right amount nowrap">{formatCurrency(order.totalAmount, order.currency)}</td>
+                      <td className="nowrap">{formatDate(order.requestedDate)}</td>
+                      <td className="nowrap">{order.paymentStatus}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
+        ) : null}
       </section>
 
-      <section className="card card-pad">
-        <h2 className="section-title">月締め請求を作成</h2>
-        <div className="form-grid three">
-          <div className="field">
-            <label htmlFor="monthlyCustomer">月締め顧客</label>
-            <select
-              id="monthlyCustomer"
-              value={monthlyCustomerId}
-              onChange={(event) => setMonthlyCustomerId(event.target.value)}
-            >
-              <option value="">選択してください</option>
-              {monthlyCustomers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.customerCode}：{c.clinicName}（{c.closingDay === 31 ? '末締め' : `${c.closingDay}日締め`}）
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="monthlyBillingMonth">対象月</label>
-            <input
-              id="monthlyBillingMonth"
-              type="month"
-              value={monthlyBillingMonth}
-              onChange={(event) => setMonthlyBillingMonth(event.target.value)}
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="monthlyInvoiceDate">請求日</label>
-            <input
-              id="monthlyInvoiceDate"
-              type="date"
-              value={monthlyInvoiceDate}
-              onChange={(event) => setMonthlyInvoiceDate(event.target.value)}
-            />
-          </div>
+      <section className="card card-pad billing-create-card">
+        <div className="billing-create-heading">
+          <h2 className="section-title">請求を作成</h2>
+          <fieldset className="billing-type-switch">
+            <legend className="sr-only">請求方法</legend>
+            <label className={createMode === 'per_order' ? 'active' : ''}>
+              <input type="radio" name="billing-create-mode" value="per_order" checked={createMode === 'per_order'} onChange={() => setCreateMode('per_order')} />
+              受注単位・前請求
+            </label>
+            <label className={createMode === 'monthly' ? 'active' : ''}>
+              <input type="radio" name="billing-create-mode" value="monthly" checked={createMode === 'monthly'} onChange={() => setCreateMode('monthly')} />
+              月締め請求
+            </label>
+          </fieldset>
         </div>
-        <div className="inline" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={createMonthlyMutation.isPending}
-            onClick={() => {
-              setMessage(null);
-              setError(null);
-              if (!monthlyCustomerId || !monthlyBillingMonth) {
-                setError(new Error('月締め顧客と対象月を選択してください'));
-                return;
-              }
-              createMonthlyMutation.mutate({
-                customerId: monthlyCustomerId,
-                billingMonth: monthlyBillingMonth,
-                invoiceDate: monthlyInvoiceDate || undefined,
-              });
-            }}
-          >
-            {createMonthlyMutation.isPending ? '作成中…' : '月締め請求を作成'}
-          </button>
-        </div>
+
+        {createMode === 'per_order' ? (
+          <>
+            <div className="billing-create-row">
+              <div className="form-grid compact-entry-form billing-create-fields">
+                <div className="field"><label htmlFor="billingOrder">受注番号</label><select id="billingOrder" value={orderId} onChange={(event) => selectBillingOrder(event.target.value)}><option value="">左の受注一覧から選択してください</option>{billingOrders.map((order) => <option key={order.id} value={order.id}>{order.orderNo}：{order.customerName}（{formatCurrency(order.totalAmount, order.currency)}）</option>)}</select></div>
+                <div className="field"><label htmlFor="invoiceDate">請求日</label><input id="invoiceDate" type="date" value={invoiceDate} onChange={(event) => setInvoiceDate(event.target.value)} /></div>
+                <div className="field"><label htmlFor="dueDate">支払期限</label><input id="dueDate" type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></div>
+              </div>
+              <button type="button" className="btn btn-primary billing-create-submit" disabled={createMutation.isPending} onClick={submitInvoice}>{createMutation.isPending ? '作成中…' : '請求を作成'}</button>
+            </div>
+            <p className="subtle billing-create-note">税抜合計に10%の消費税を加算し、請求明細は税抜で保存します。</p>
+          </>
+        ) : (
+          <div className="billing-create-row">
+            <div className="form-grid compact-entry-form billing-create-fields">
+              <div className="field"><label htmlFor="monthlyCustomer">月締め顧客</label><select id="monthlyCustomer" value={monthlyCustomerId} onChange={(event) => setMonthlyCustomerId(event.target.value)}><option value="">{monthlyCustomers.length > 0 ? '選択してください' : '月締め設定の顧客がありません'}</option>{monthlyCustomers.map((c) => <option key={c.id} value={c.id}>{c.customerCode}：{c.clinicName}（{c.closingDay === 31 ? '末締め' : `${c.closingDay}日締め`}）</option>)}</select></div>
+              <div className="field"><label htmlFor="monthlyBillingMonth">対象月</label><input id="monthlyBillingMonth" type="month" value={monthlyBillingMonth} onChange={(event) => setMonthlyBillingMonth(event.target.value)} /></div>
+              <div className="field"><label htmlFor="monthlyInvoiceDate">請求日</label><input id="monthlyInvoiceDate" type="date" value={monthlyInvoiceDate} onChange={(event) => setMonthlyInvoiceDate(event.target.value)} /></div>
+            </div>
+            <button type="button" className="btn btn-primary billing-create-submit" disabled={createMonthlyMutation.isPending} onClick={() => { setMessage(null); setError(null); if (!monthlyCustomerId || !monthlyBillingMonth) { setError(new Error('月締め顧客と対象月を選択してください')); return; } createMonthlyMutation.mutate({ customerId: monthlyCustomerId, billingMonth: monthlyBillingMonth, invoiceDate: monthlyInvoiceDate || undefined }); }}>{createMonthlyMutation.isPending ? '作成中…' : '月締め請求を作成'}</button>
+          </div>
+        )}
       </section>
+      </div>
 
       <section className="card">
-          <div className="card-header">
-            <div>
-              <h2 className="card-title">請求一覧</h2>
-              <p className="card-subtitle">未入金額は請求金額 − 入金合計で算出します。アラート日を過ぎて未入金の行は赤く強調されます。</p>
-            </div>
-            <div className="inline" style={{ gap: 10 }}>
-              <select
-                aria-label="請求区分"
-                value={filterType}
-                onChange={(event) => setFilterType(event.target.value as '' | 'per_order' | 'monthly')}
-                style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #cbd6e2' }}
-              >
-                <option value="">すべての区分</option>
-                <option value="per_order">受注単位</option>
-                <option value="monthly">月締め</option>
-              </select>
-              <input
-                type="month"
-                aria-label="対象月で絞り込み"
-                value={filterMonth}
-                onChange={(event) => setFilterMonth(event.target.value)}
-                style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #cbd6e2' }}
-              />
-              <label className="inline" style={{ gap: 6, fontSize: 14 }}>
-                <input
-                  type="checkbox"
-                  checked={filterUnsent}
-                  onChange={(event) => setFilterUnsent(event.target.checked)}
-                />
-                未送付のみ
+          <div className="billing-invoice-list-header">
+            <h2 className="card-title">請求一覧</h2>
+            <div className="billing-inline-search" aria-label="請求一覧の検索条件">
+              <label>
+                <span>受注</span>
+                <select value={filterOrderNo} onChange={(event) => setFilterOrderNo(event.target.value)}>
+                  <option value="">すべて</option>
+                  {billingOrders.map((order) => (
+                    <option key={order.id} value={order.orderNo}>{order.orderNo}：{order.customerName}</option>
+                  ))}
+                </select>
               </label>
+              <label>
+                <span>対象月</span>
+                <input type="month" value={filterMonth} onChange={(event) => setFilterMonth(event.target.value)} />
+              </label>
+              <label>
+                <span>請求区分</span>
+                <select value={filterType} onChange={(event) => setFilterType(event.target.value as '' | 'per_order' | 'monthly')}>
+                  <option value="">すべての区分</option>
+                  <option value="per_order">受注単位</option>
+                  <option value="monthly">月締め</option>
+                </select>
+              </label>
+              <label className="billing-inline-unsent">
+                <span>送付状態</span>
+                <span className="list-filter-checkbox">
+                  <input type="checkbox" checked={filterUnsent} onChange={(event) => setFilterUnsent(event.target.checked)} />
+                  未送付のみ
+                </span>
+              </label>
+              <div className="billing-inline-search-actions">
+                <button
+                  type="button"
+                  className="list-filter-reset"
+                  disabled={!filterOrderNo && !filterType && !filterMonth && !filterUnsent}
+                  onClick={() => { setFilterOrderNo(''); setFilterType(''); setFilterMonth(''); setFilterUnsent(false); }}
+                >
+                  ↻ リセット
+                </button>
+                <button type="button" className="btn btn-primary" onClick={() => void invoicesQuery.refetch()}>
+                  検索
+                </button>
+              </div>
             </div>
           </div>
           {invoicesQuery.isLoading ? <LoadingState /> : null}
@@ -400,7 +492,11 @@ export function BillingPage() {
           ) : null}
           {invoicesQuery.data ? (
             invoices.length === 0 ? (
-              <div className="empty-state">請求はまだありません</div>
+              <div className="empty-state">
+                {filterOrderNo || filterType || filterMonth || filterUnsent
+                  ? '検索条件に一致する請求はありません'
+                  : '請求はまだありません'}
+              </div>
             ) : (
               <div className="table-wrap">
                 <table className="data-table billing-table">
@@ -498,6 +594,17 @@ export function BillingPage() {
                               >
                                 詳細
                               </button>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-sm"
+                                onClick={() => {
+                                  setDeletingInvoice(invoice);
+                                  setMessage(null);
+                                  setError(null);
+                                }}
+                              >
+                                削除
+                              </button>
                             </div>
                           </td>
                         </tr>
@@ -509,6 +616,33 @@ export function BillingPage() {
             )
           ) : null}
       </section>
+
+      {deletingInvoice ? (
+        <div
+          className="app-modal-backdrop confirm-dialog-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !deleteMutation.isPending) setDeletingInvoice(null);
+          }}
+        >
+          <section className="app-modal confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-invoice-title">
+            <div className="confirm-dialog-icon" aria-hidden="true">!</div>
+            <h2 id="delete-invoice-title">請求を削除しますか？</h2>
+            <p>
+              請求 <strong>{deletingInvoice.invoiceNo}</strong> と関連する請求明細・入金記録を一覧から削除します。
+              この操作は画面から元に戻せません。
+            </p>
+            <div className="app-modal-actions confirm-dialog-actions">
+              <button type="button" className="btn btn-secondary" disabled={deleteMutation.isPending} onClick={() => setDeletingInvoice(null)}>
+                キャンセル
+              </button>
+              <button type="button" className="btn btn-danger" disabled={deleteMutation.isPending} onClick={() => deleteMutation.mutate(deletingInvoice.id)}>
+                {deleteMutation.isPending ? '削除中…' : '削除する'}
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
 
       {editingSendingId ? (
         <div
@@ -533,9 +667,9 @@ export function BillingPage() {
             <div className="app-modal-header billing-sending-header">
               <div>
                 <h2 id="billing-sending-title">
-                  {invoices.find((inv) => inv.id === editingSendingId)?.invoiceNo ?? ''} の送付情報編集
+                  {invoices.find((inv) => inv.id === editingSendingId)?.invoiceNo ?? ''} の送付・入金情報編集
                 </h2>
-                <p>請求書の送付日・送付方法・支払期限を更新します。</p>
+                <p>請求書の送付情報と入金内容をまとめて更新します。</p>
               </div>
               <button
                 type="button"
@@ -553,6 +687,18 @@ export function BillingPage() {
                 <h3>送付・入金情報</h3>
                 <div className="form-grid">
                   <div className="field">
+                    <label htmlFor="sendingInvoiceAmount">請求額（税込）</label>
+                    <input
+                      id="sendingInvoiceAmount"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={sendingInvoiceAmount}
+                      onChange={(event) => setSendingInvoiceAmount(event.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="field">
                     <label htmlFor="sendingSentDate">送付日</label>
                     <input id="sendingSentDate" type="date" value={sentDate} onChange={(event) => setSentDate(event.target.value)} />
                   </div>
@@ -565,6 +711,10 @@ export function BillingPage() {
                     <input id="sendingDueDate" type="date" value={sendingDueDate} onChange={(event) => setSendingDueDate(event.target.value)} />
                   </div>
                   <div className="field">
+                    <label htmlFor="sendingPaymentAlert">アラート日</label>
+                    <input id="sendingPaymentAlert" type="date" value={paymentAlertDate} onChange={(event) => setPaymentAlertDate(event.target.value)} />
+                  </div>
+                  <div className="field">
                     <label htmlFor="sendingPaymentNotified">入金通知日</label>
                     <input id="sendingPaymentNotified" type="date" value={paymentNotifiedDate} onChange={(event) => setPaymentNotifiedDate(event.target.value)} />
                   </div>
@@ -574,13 +724,56 @@ export function BillingPage() {
                   </div>
                 </div>
               </section>
+              <section className="billing-sending-section billing-payment-entry-section">
+                <h3>入金記載</h3>
+                <div className="form-grid">
+                  <div className="field">
+                    <label htmlFor="sendingPaidDate">入金日</label>
+                    <input
+                      id="sendingPaidDate"
+                      type="date"
+                      value={sendingPaidDate}
+                      onChange={(event) => setSendingPaidDate(event.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="sendingPaidAmount">入金金額</label>
+                    <input
+                      id="sendingPaidAmount"
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={sendingPaidAmount}
+                      onChange={(event) => setSendingPaidAmount(event.target.value)}
+                      placeholder="0"
+                    />
+                  </div>
+                  <fieldset className="billing-payment-status-field span-2">
+                    <legend>入金状態</legend>
+                    <div className="billing-payment-status-options">
+                      <label className={sendingPaymentStatus === 'paid' ? 'active' : ''}>
+                        <input type="radio" name="sendingPaymentStatus" value="paid" checked={sendingPaymentStatus === 'paid'} onChange={() => setSendingPaymentStatus('paid')} />
+                        入金済み
+                      </label>
+                      <label className={sendingPaymentStatus === 'hold_normal' ? 'active' : ''}>
+                        <input type="radio" name="sendingPaymentStatus" value="hold_normal" checked={sendingPaymentStatus === 'hold_normal'} onChange={() => setSendingPaymentStatus('hold_normal')} />
+                        入金保留
+                      </label>
+                      <label className={sendingPaymentStatus === 'unpaid' ? 'active' : ''}>
+                        <input type="radio" name="sendingPaymentStatus" value="unpaid" checked={sendingPaymentStatus === 'unpaid'} onChange={() => setSendingPaymentStatus('unpaid')} />
+                        未入金
+                      </label>
+                    </div>
+                  </fieldset>
+                </div>
+              </section>
             </div>
             <div className="app-modal-actions billing-sending-actions">
               <button type="button" className="btn btn-secondary" disabled={updateSendingMutation.isPending} onClick={() => setEditingSendingId(null)}>
                 キャンセル
               </button>
               <button type="submit" className="btn btn-primary" disabled={updateSendingMutation.isPending}>
-                {updateSendingMutation.isPending ? '更新中…' : '変更を保存'}
+                {updateSendingMutation.isPending ? '更新中…' : '送付・入金情報を保存'}
               </button>
             </div>
           </form>
@@ -594,13 +787,14 @@ export function BillingPage() {
             <h2 id="invoice-detail-title" className="section-title" style={{ marginBottom: 0 }}>
               請求詳細
             </h2>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setSelectedInvoiceId('')}
-            >
-              閉じる
-            </button>
+            <div className="inline">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setHistoryInvoiceId(selectedInvoiceId)}>
+                請求履歴
+              </button>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedInvoiceId('')}>
+                閉じる
+              </button>
+            </div>
           </div>
           {invoiceDetailQuery.isLoading ? <LoadingState /> : null}
           {invoiceDetailQuery.isError ? <ErrorAlert error={invoiceDetailQuery.error} /> : null}
@@ -789,6 +983,37 @@ export function BillingPage() {
             </>
           ) : null}
         </section></div>
+      ) : null}
+
+      {historyInvoiceId ? (
+        <div className="app-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setHistoryInvoiceId(''); }}>
+          <section className="app-modal billing-history-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-history-title">
+            <div className="inline" style={{ justifyContent: 'space-between' }}>
+              <h2 id="invoice-history-title" className="section-title" style={{ marginBottom: 0 }}>請求履歴</h2>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setHistoryInvoiceId('')}>閉じる</button>
+            </div>
+            {amountHistoryQuery.isLoading ? <LoadingState /> : null}
+            {amountHistoryQuery.isError ? <ErrorAlert error={amountHistoryQuery.error} /> : null}
+            {amountHistoryQuery.data?.length === 0 ? <p className="empty-state">請求額の変更履歴はありません。</p> : null}
+            {amountHistoryQuery.data && amountHistoryQuery.data.length > 0 ? (
+              <div className="table-wrap" style={{ marginTop: 16 }}>
+                <table className="data-table">
+                  <thead><tr><th>変更日時</th><th className="align-right">変更前</th><th className="align-right">変更後</th><th>変更者</th></tr></thead>
+                  <tbody>
+                    {amountHistoryQuery.data.map((history) => (
+                      <tr key={history.id}>
+                        <td>{new Date(history.changedAt).toLocaleString('ja-JP')}</td>
+                        <td className="align-right">{formatCurrency(history.previousAmount, history.currency)}</td>
+                        <td className="align-right">{formatCurrency(history.newAmount, history.currency)}</td>
+                        <td>{history.changedBy ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+          </section>
+        </div>
       ) : null}
     </main>
   );

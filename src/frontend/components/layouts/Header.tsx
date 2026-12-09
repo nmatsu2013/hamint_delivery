@@ -15,12 +15,15 @@ const NAV_ITEMS = [
   { to: '/master', label: 'マスタ管理' },
 ];
 
+const workflowImageUrl = new URL('../../../../help/flow.png', import.meta.url).href;
+
 export function Header() {
   const actor = useAuthStore((state) => state.actor);
   const logout = useAuthStore((state) => state.logout);
   const navigate = useNavigate();
   const location = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [workflowOpen, setWorkflowOpen] = useState(false);
 
   // 機能フラグ取得に失敗した場合は安全側（ボタン非表示）に倒す
   const featuresQuery = useQuery({
@@ -30,15 +33,10 @@ export function Header() {
     retry: false,
   });
   const aiEnabled = featuresQuery.data?.aiOrderEnabled === true;
-  const aiOpen =
-    location.pathname === '/orders' && new URLSearchParams(location.search).get('ai') === '1';
+  const aiOpen = new URLSearchParams(location.search).get('ai') === '1';
 
   const toggleAi = () => {
     setMenuOpen(false);
-    if (location.pathname !== '/orders') {
-      navigate('/orders?ai=1');
-      return;
-    }
     const next = new URLSearchParams(location.search);
     if (aiOpen) {
       next.delete('ai');
@@ -46,12 +44,32 @@ export function Header() {
       next.set('ai', '1');
     }
     const search = next.toString();
-    navigate({ pathname: '/orders', search: search ? `?${search}` : '' });
+    navigate({
+      pathname: location.pathname,
+      search: search ? `?${search}` : '',
+      hash: location.hash,
+    });
   };
 
   useEffect(() => {
     setMenuOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!workflowOpen) return undefined;
+
+    const previousOverflow = document.body.style.overflow;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setWorkflowOpen(false);
+    };
+
+    document.body.style.overflow = 'hidden';
+    document.addEventListener('keydown', closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [workflowOpen]);
 
   const handleLogout = () => {
     logout();
@@ -59,8 +77,8 @@ export function Header() {
   };
 
   const openWorkflow = () => {
-    const workflowImageUrl = new URL('../../../../help/flow.png', import.meta.url).href;
-    window.open(workflowImageUrl, '_blank', 'noopener,noreferrer');
+    setMenuOpen(false);
+    setWorkflowOpen(true);
   };
 
   return (
@@ -95,7 +113,10 @@ export function Header() {
           type="button"
           className="header-help"
           onClick={openWorkflow}
-          aria-label="ワークフローを別画面で表示"
+          aria-label="ワークフローを表示"
+          aria-haspopup="dialog"
+          aria-expanded={workflowOpen}
+          aria-controls="workflow-dialog"
           title="ワークフローを表示"
         >
           <svg viewBox="0 0 48 48" aria-hidden="true">
@@ -118,6 +139,41 @@ export function Header() {
           ログアウト
         </button>
       </div>
+      {workflowOpen ? (
+        <div
+          className="app-modal-backdrop workflow-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setWorkflowOpen(false);
+          }}
+        >
+          <section
+            id="workflow-dialog"
+            className="workflow-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="workflow-dialog-title"
+          >
+            <div className="workflow-modal-header">
+              <div>
+                <span>ORDER WORKFLOW</span>
+                <h2 id="workflow-dialog-title">受発注ワークフロー</h2>
+              </div>
+              <button
+                type="button"
+                className="app-modal-close"
+                onClick={() => setWorkflowOpen(false)}
+                aria-label="ワークフローを閉じる"
+              >
+                ×
+              </button>
+            </div>
+            <div className="workflow-image-frame">
+              <img src={workflowImageUrl} alt="受発注管理システムのワークフロー" />
+            </div>
+          </section>
+        </div>
+      ) : null}
     </header>
   );
 }

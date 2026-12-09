@@ -63,6 +63,11 @@ export function createInvoiceRoutes(services: Services): Hono<AppEnv> {
     return c.json(await services.billing.getPaymentStatusHistory(id));
   });
 
+  routes.get('/:id/amount-history', async (c) => {
+    const id = requireUuid(c.req.param('id'), '請求');
+    return c.json(await services.billing.getAmountHistory(id));
+  });
+
   routes.patch('/:id/payment-status', async (c) => {
     const id = requireUuid(c.req.param('id'), '請求');
     const body = await parseJson(c, UpdatePaymentStatusSchema);
@@ -71,7 +76,7 @@ export function createInvoiceRoutes(services: Services): Hono<AppEnv> {
 
   routes.delete('/:id', async (c) => {
     const id = requireUuid(c.req.param('id'), '請求');
-    await services.billing.deleteInvoice(id);
+    await services.billing.deleteInvoice(id, c.get('actor'));
     return c.body(null, 204);
   });
 

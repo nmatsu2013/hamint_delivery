@@ -13,6 +13,17 @@ export interface InvoicePaymentStatusHistoryEntity {
   createdBy: string | null;
 }
 
+export interface InvoiceAmountHistoryEntity {
+  id: string;
+  invoiceId: string;
+  previousAmount: number;
+  newAmount: number;
+  currency: string;
+  note: string | null;
+  changedAt: string;
+  changedBy: string | null;
+}
+
 export interface InvoiceLineEntity {
   id: string;
   invoiceId: string;
@@ -102,10 +113,12 @@ export interface CreateMonthlyInvoiceInput {
 }
 
 export interface UpdateInvoiceSendingInput {
+  amount?: number;
   sentDate?: string | null;
   sendMethod?: string | null;
   documentUrl?: string | null;
   paymentNotifiedDate?: string | null;
+  paymentAlertDate?: string | null;
   dueDate?: string | null;
 }
 

@@ -23,11 +23,27 @@ interface OrderDetailPageProps {
   onClose?: () => void;
 }
 
+function priceSourceText(source: string | null | undefined): string {
+  switch (source) {
+    case 'customer_price':
+      return '顧客別単価を適用（年間数量割引は重複適用なし）';
+    case 'discount_rate':
+      return '年間数量割引を適用';
+    case 'standard':
+      return '標準単価';
+    case 'manual':
+      return '手動設定';
+    default:
+      return '—';
+  }
+}
+
 export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDetailPageProps = {}) {
   const { id: routeId } = useParams<{ id: string }>();
   const id = orderId ?? routeId;
   const queryClient = useQueryClient();
   const [message, setMessage] = useState<string | null>(null);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
 
   // 請求作成ステート
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
@@ -76,6 +92,7 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
     mutationFn: () => cancelSalesOrder(id as string),
     onSuccess: () => {
       setMessage('受注を取消しました');
+      setShowCancelConfirm(false);
       void queryClient.invalidateQueries({ queryKey: ['sales-order-detail', id] });
       void queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
       void queryClient.invalidateQueries({ queryKey: ['dashboard-kpis'] });
@@ -208,10 +225,14 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
 
   const handleCancel = () => {
     if (!order) return;
-    if (window.confirm(`受注 ${order.orderNo} を取消します。よろしいですか？`)) {
-      setMessage(null);
-      cancelMutation.mutate();
-    }
+    cancelMutation.reset();
+    setShowCancelConfirm(true);
+  };
+
+  const closeCancelConfirm = () => {
+    if (cancelMutation.isPending) return;
+    cancelMutation.reset();
+    setShowCancelConfirm(false);
   };
 
   return (
@@ -257,7 +278,6 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
       />
 
       {message ? <SuccessAlert message={message} onDismiss={() => setMessage(null)} /> : null}
-      {cancelMutation.isError ? <ErrorAlert error={cancelMutation.error} /> : null}
       {detailQuery.isLoading ? <LoadingState /> : null}
       {detailQuery.isError ? <ErrorAlert error={detailQuery.error} /> : null}
 
@@ -425,6 +445,13 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                 <h2 className="card-title">受注明細</h2>
                 <p className="card-subtitle">確定単価は受注時点の単価です</p>
               </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => window.open(`/master?table=customer_prices&customerId=${order.customerId}`, '_blank', 'noopener')}
+              >
+                顧客別価格を確認
+              </button>
             </div>
             <div className="table-wrap">
               <table className="data-table">
@@ -437,6 +464,9 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                     <th className="align-right">本数</th>
                     <th>製品備考</th>
                     <th className="align-right">確定単価</th>
+                    <th className="align-right">標準単価</th>
+                    <th className="align-right">年間数量割引</th>
+                    <th>価格根拠</th>
                     <th className="align-right">金額</th>
                     <th>明細ステータス</th>
                     <th>発注番号</th>
@@ -463,6 +493,17 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                         <td className="align-right amount">
                           {formatCurrency(line.unitPrice, line.currency)}
                         </td>
+                        <td className="align-right">
+                          {line.listUnitPrice !== null && line.listUnitPrice !== undefined
+                            ? formatCurrency(line.listUnitPrice, line.currency)
+                            : '—'}
+                        </td>
+                        <td className="align-right">
+                          {line.discountRate !== null && line.discountRate !== undefined
+                            ? `${line.discountRate}%`
+                            : '年間数量割引なし'}
+                        </td>
+                        <td>{priceSourceText(line.priceSource)}</td>
                         <td className="align-right amount">
                           {formatCurrency(line.unitPrice * line.quantity, line.currency)}
                         </td>
@@ -1025,6 +1066,47 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
             ) : null}
           </section>
         </>
+      ) : null}
+
+      {showCancelConfirm && order ? (
+        <div
+          className="app-modal-backdrop confirm-dialog-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeCancelConfirm();
+          }}
+        >
+          <section
+            className="app-modal confirm-dialog"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="cancel-order-title"
+            aria-describedby="cancel-order-description"
+          >
+            <div className="confirm-dialog-icon" aria-hidden="true">!</div>
+            <h2 id="cancel-order-title">受付を取り消しますか？</h2>
+            <p id="cancel-order-description">
+              受注 <strong>{order.orderNo}</strong> を取消します。この操作は元に戻せません。
+            </p>
+            {cancelMutation.isError ? <ErrorAlert error={cancelMutation.error} /> : null}
+            <div className="app-modal-actions confirm-dialog-actions">
+              <button type="button" className="btn btn-secondary" disabled={cancelMutation.isPending} onClick={closeCancelConfirm}>
+                キャンセル
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={cancelMutation.isPending}
+                onClick={() => {
+                  setMessage(null);
+                  cancelMutation.mutate();
+                }}
+              >
+                {cancelMutation.isPending ? '取消中…' : '受付を取り消す'}
+              </button>
+            </div>
+          </section>
+        </div>
       ) : null}
     </main>
   );

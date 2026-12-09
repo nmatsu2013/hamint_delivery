@@ -1,5 +1,5 @@
 import { api } from '../../../lib/apiClient';
-import type { Customer, CustomerAddress, CustomerAliasKind, CustomerNameAlias, CustomerProfile, Doctor, Product, ProfileImage, ProfileImageType } from '../../../types/api';
+import type { Customer, CustomerAddress, CustomerAliasKind, CustomerInformationHistory, CustomerNameAlias, CustomerProfile, Doctor, DoctorInformationHistory, OrderProductSearchResponse, Product, ProfileImage, ProfileImageType } from '../../../types/api';
 
 export function getCustomers() {
   return api.get<{ items: Customer[] }>('/customers');
@@ -38,6 +38,53 @@ export const createDoctor=(customerId:string,input:Record<string,unknown>)=>
   api.post<Doctor>(`/customers/${customerId}/doctors`,input);
 export const createCustomerAlias=(customerId:string,alias:string,aliasKind:CustomerAliasKind)=>
   api.post<CustomerNameAlias>(`/customers/${customerId}/aliases`,{alias,aliasKind});
+
+// ---- 顧客・配送先・入力履歴 ----
+export const createCustomer=(input:Record<string,unknown>)=>api.post<Customer>('/customers',input);
+export const updateCustomer=(customerId:string,input:Record<string,unknown>)=>
+  api.patch<Customer>(`/customers/${customerId}`,input);
+export const createCustomerAddress=(customerId:string,input:Record<string,unknown>)=>
+  api.post<CustomerAddress>(`/customers/${customerId}/addresses`,input);
+export const updateCustomerAddress=(customerId:string,addressId:string,input:Record<string,unknown>)=>
+  api.patch<CustomerAddress>(`/customers/${customerId}/addresses/${addressId}`,input);
+export const deleteCustomerAddress=(customerId:string,addressId:string)=>
+  api.delete<void>(`/customers/${customerId}/addresses/${addressId}`);
+
+export const getCustomerInformationHistories=(customerId:string,includeInactive=false)=>
+  api.get<{items:CustomerInformationHistory[]}>(
+    `/customers/${customerId}/information-histories?includeInactive=${includeInactive}`,
+  );
+export const createCustomerInformationHistory=(customerId:string,input:Record<string,unknown>)=>
+  api.post<CustomerInformationHistory>(`/customers/${customerId}/information-histories`,input);
+export const updateCustomerInformationHistory=(customerId:string,historyId:string,input:Record<string,unknown>)=>
+  api.patch<CustomerInformationHistory>(`/customers/${customerId}/information-histories/${historyId}`,input);
+export const deleteCustomerInformationHistory=(customerId:string,historyId:string)=>
+  api.delete<void>(`/customers/${customerId}/information-histories/${historyId}`);
+
+export const updateDoctor=(doctorId:string,input:Record<string,unknown>)=>
+  api.patch<Doctor>(`/doctors/${doctorId}`,input);
+export const getDoctorInformationHistories=(doctorId:string,includeInactive=false)=>
+  api.get<{items:DoctorInformationHistory[]}>(
+    `/doctors/${doctorId}/information-histories?includeInactive=${includeInactive}`,
+  );
+export const createDoctorInformationHistory=(doctorId:string,input:Record<string,unknown>)=>
+  api.post<DoctorInformationHistory>(`/doctors/${doctorId}/information-histories`,input);
+export const updateDoctorInformationHistory=(doctorId:string,historyId:string,input:Record<string,unknown>)=>
+  api.patch<DoctorInformationHistory>(`/doctors/${doctorId}/information-histories/${historyId}`,input);
+export const deleteDoctorInformationHistory=(doctorId:string,historyId:string)=>
+  api.delete<void>(`/doctors/${doctorId}/information-histories/${historyId}`);
+
+export function searchOrderProducts(
+  params: { customerId:string; productName?:string; date?:string; limit?:number; offset?:number },
+  signal?: AbortSignal,
+) {
+  const query = new URLSearchParams({ customerId: params.customerId });
+  if (params.productName) query.set('productName', params.productName);
+  if (params.date) query.set('date', params.date);
+  query.set('limit', String(params.limit ?? 50));
+  query.set('offset', String(params.offset ?? 0));
+  return api.get<OrderProductSearchResponse>(`/order-products?${query.toString()}`, { signal });
+}
 
 export function resolvePrice(
   customerId: string,

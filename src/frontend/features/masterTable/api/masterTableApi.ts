@@ -29,6 +29,7 @@ export function getMasterRows(tableName: string, params: MasterRowsParams) {
   const query = new URLSearchParams();
   if (params.q) query.set('q', params.q);
   if (params.isActive !== undefined) query.set('isActive', String(params.isActive));
+  if (params.customerId) query.set('customerId', params.customerId);
   if (params.sort) query.set('sort', params.sort);
   if (params.order) query.set('order', params.order);
   query.set('limit', String(params.limit));

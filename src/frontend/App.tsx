@@ -14,7 +14,7 @@ import { ImportsPage } from './pages/ImportsPage';
 import { InternationalShipmentsPage } from './pages/InternationalShipmentsPage';
 import { BillingPage } from './pages/BillingPage';
 import { MasterPage } from './pages/MasterPage';
-import { CustomerProfilePage, CustomersPage, DoctorProfilePage } from './pages/MedicalProfilesPage';
+import { CustomerCreatePage, CustomerProfilePage, CustomersPage, DoctorProfilePage } from './pages/MedicalProfilesPage';
 import { TodoPage } from './pages/TodoPage';
 
 export default function App() {
@@ -58,6 +58,7 @@ export default function App() {
         <Route path="/traceability" element={<Navigate to="/orders" replace />} />
         <Route path="/master" element={<MasterPage />} />
         <Route path="/customers" element={<CustomersPage />} />
+        <Route path="/customers/new" element={<CustomerCreatePage />} />
         <Route path="/customers/:customerId" element={<CustomerProfilePage />} />
         <Route path="/customers/:customerId/doctors/:doctorId" element={<DoctorProfilePage />} />
       </Route>

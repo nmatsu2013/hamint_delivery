@@ -1,5 +1,5 @@
 import { api } from '../../../lib/apiClient';
-import type { Invoice, InvoiceSummary, ListResponse } from '../../../types/api';
+import type { Invoice, InvoiceAmountHistory, InvoiceSummary, ListResponse } from '../../../types/api';
 
 export function getInvoices(
   params: {
@@ -26,6 +26,14 @@ export function getInvoice(id: string) {
   return api.get<Invoice>(`/invoices/${id}`);
 }
 
+export function getInvoiceAmountHistory(id: string) {
+  return api.get<InvoiceAmountHistory[]>(`/invoices/${id}/amount-history`);
+}
+
+export function deleteInvoice(id: string) {
+  return api.delete<void>(`/invoices/${id}`);
+}
+
 export function createInvoice(payload: {
   salesOrderId: string;
   invoiceDate?: string;
@@ -45,14 +53,28 @@ export function createMonthlyInvoice(payload: {
 export function updateInvoiceSending(
   id: string,
   payload: {
+    amount?: number;
     sentDate?: string | null;
     sendMethod?: string | null;
     documentUrl?: string | null;
     paymentNotifiedDate?: string | null;
+    paymentAlertDate?: string | null;
     dueDate?: string | null;
   },
 ) {
   return api.patch<Invoice>(`/invoices/${id}/sending`, payload);
+}
+
+export function updateInvoicePaymentStatus(
+  invoiceId: string,
+  payload: {
+    toStatus: 'unpaid' | 'hold_normal' | 'paid';
+    changedOn?: string;
+    correction?: boolean;
+    note?: string;
+  },
+) {
+  return api.patch<Invoice>(`/invoices/${invoiceId}/payment-status`, payload);
 }
 
 export function recordPayment(

@@ -6,13 +6,29 @@ import { OptionSelect } from '../components/elements/OptionSelect';
 import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/StateViews';
 import {
   createPurchaseOrdersFromSo,
+  deletePurchaseOrder,
+  getPurchaseOrder,
   getPurchaseOrders,
-  updatePurchaseOrderManagement,
+  updatePurchaseOrder,
 } from '../features/purchaseOrders/api/purchaseOrdersApi';
+import { getMasterRows } from '../features/masterTable/api/masterTableApi';
 import { PurchaseOrdersTable } from '../features/purchaseOrders/components/PurchaseOrdersTable';
 import { getSalesOrderDetail, getSalesOrders } from '../features/salesOrders/api/salesOrdersApi';
-import { formatCurrency, formatNumber } from '../lib/format';
+import { formatCurrency, formatDate, formatNumber } from '../lib/format';
 import type { PurchaseOrderSummary } from '../types/api';
+
+interface PurchaseOrderEditForm {
+  supplierId: string;
+  orderedDate: string;
+  promisedDate: string;
+  status: string;
+  currency: string;
+  note: string;
+  boxStatus: string | null;
+  packingListStatus: string | null;
+  payoneerSubmittedDate: string;
+  lines: Array<{ id: string; productName: string; productCode: string; quantity: string; unitCost: string }>;
+}
 
 export function PurchaseOrdersPage() {
   const queryClient = useQueryClient();
@@ -21,20 +37,31 @@ export function PurchaseOrdersPage() {
   const [selectedOrderId, setSelectedOrderId] = useState(initialOrderId);
   const [selectedLineIds, setSelectedLineIds] = useState<string[]>([]);
   const [promisedDate, setPromisedDate] = useState('');
-  const [note, setNote] = useState('');
+  const [showUnorderedOnly, setShowUnorderedOnly] = useState(true);
+  const [showPaidOnly, setShowPaidOnly] = useState(false);
+  const [listKeyword, setListKeyword] = useState('');
+  const [listStatus, setListStatus] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
 
-  // 梱包情報編集ステート
+  // 発注編集ステート
   const [editingPo, setEditingPo] = useState<PurchaseOrderSummary | null>(null);
-  const [boxStatus, setBoxStatus] = useState<string | null>(null);
-  const [packingListStatus, setPackingListStatus] = useState<string | null>(null);
-  const [payoneerSubmittedDate, setPayoneerSubmittedDate] = useState('');
+  const [editForm, setEditForm] = useState<PurchaseOrderEditForm | null>(null);
+  const [deletingPo, setDeletingPo] = useState<PurchaseOrderSummary | null>(null);
 
   const poQuery = useQuery({ queryKey: ['purchase-orders'], queryFn: () => getPurchaseOrders() });
+  const editingPoQuery = useQuery({
+    queryKey: ['purchase-order', editingPo?.id],
+    queryFn: () => getPurchaseOrder(editingPo!.id),
+    enabled: Boolean(editingPo),
+  });
+  const suppliersQuery = useQuery({
+    queryKey: ['master-rows', 'suppliers', 'purchase-order-edit'],
+    queryFn: () => getMasterRows('suppliers', { limit: 200, offset: 0, isActive: true }),
+  });
   const ordersQuery = useQuery({
-    queryKey: ['sales-orders', '受付'],
-    queryFn: () => getSalesOrders({ status: '受付', limit: 200 }),
+    queryKey: ['sales-orders', 'purchase-source'],
+    queryFn: () => getSalesOrders({ limit: 200 }),
   });
   const orderDetailQuery = useQuery({
     queryKey: ['sales-order-detail', selectedOrderId],
@@ -65,30 +92,88 @@ export function PurchaseOrdersPage() {
     onError: (caught) => setError(caught),
   });
 
+  useEffect(() => {
+    const po = editingPoQuery.data;
+    if (!po || !editingPo || po.id !== editingPo.id) return;
+    setEditForm({
+      supplierId: po.supplierId,
+      orderedDate: po.orderedDate,
+      promisedDate: po.promisedDate ?? '',
+      status: po.status,
+      currency: po.currency,
+      note: po.note ?? '',
+      boxStatus: po.boxStatus,
+      packingListStatus: po.packingListStatus,
+      payoneerSubmittedDate: po.payoneerSubmittedDate ?? '',
+      lines: po.lines.map((line) => ({
+        id: line.id,
+        productName: line.productName ?? '—',
+        productCode: line.productCode ?? '',
+        quantity: String(line.quantity),
+        unitCost: String(line.unitCost ?? 0),
+      })),
+    });
+  }, [editingPo, editingPoQuery.data]);
+
   const managementMutation = useMutation({
     mutationFn: () => {
-      if (!editingPo) throw new Error('発注が選択されていません');
-      return updatePurchaseOrderManagement(editingPo.id, {
-        boxStatus,
-        packingListStatus,
-        payoneerSubmittedDate: payoneerSubmittedDate || null,
+      if (!editingPo || !editForm) throw new Error('発注が選択されていません');
+      const lines = editForm.lines.map((line) => ({
+        id: line.id,
+        quantity: Number(line.quantity),
+        unitCost: Number(line.unitCost),
+      }));
+      if (lines.some((line) => !Number.isInteger(line.quantity) || line.quantity <= 0)) {
+        throw new Error('数量は1以上の整数で入力してください');
+      }
+      if (lines.some((line) => !Number.isFinite(line.unitCost) || line.unitCost < 0)) {
+        throw new Error('仕入単価は0以上で入力してください');
+      }
+      return updatePurchaseOrder(editingPo.id, {
+        supplierId: editForm.supplierId,
+        orderedDate: editForm.orderedDate,
+        promisedDate: editForm.promisedDate || null,
+        status: editForm.status,
+        currency: editForm.currency.toUpperCase(),
+        note: editForm.note || null,
+        boxStatus: editForm.boxStatus,
+        packingListStatus: editForm.packingListStatus,
+        payoneerSubmittedDate: editForm.payoneerSubmittedDate || null,
+        lines,
       });
     },
     onSuccess: (updated) => {
-      setMessage(`発注 ${updated.poNo} の梱包情報を更新しました`);
+      setMessage(`発注 ${updated.poNo} を更新しました`);
       setError(null);
       setEditingPo(null);
+      setEditForm(null);
       void queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['purchase-order'] });
       void queryClient.invalidateQueries({ queryKey: ['sales-order-detail'] });
+    },
+    onError: (caught) => setError(caught),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deletePurchaseOrder(id),
+    onSuccess: () => {
+      const poNo = deletingPo?.poNo;
+      setMessage(poNo ? `発注 ${poNo} を削除しました` : '発注を削除しました');
+      setError(null);
+      setDeletingPo(null);
+      setSelectedOrderId('');
+      setSelectedLineIds([]);
+      void queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['sales-order-detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard-kpis'] });
     },
     onError: (caught) => setError(caught),
   });
 
   const startEditManagement = (po: PurchaseOrderSummary) => {
     setEditingPo(po);
-    setBoxStatus(po.boxStatus);
-    setPackingListStatus(po.packingListStatus);
-    setPayoneerSubmittedDate(po.payoneerSubmittedDate ?? '');
+    setEditForm(null);
     setMessage(null);
     setError(null);
   };
@@ -97,11 +182,47 @@ export function PurchaseOrdersPage() {
     () => (orderDetailQuery.data?.order.lines ?? []).filter((line) => line.lineStatus === '受付'),
     [orderDetailQuery.data],
   );
+  const sourceOrders = useMemo(
+    () => (ordersQuery.data?.items ?? []).filter((order) => {
+      if (showUnorderedOnly && order.status !== '受付') return false;
+      if (showPaidOnly && order.paymentStatus !== '入金済み') return false;
+      return true;
+    }),
+    [ordersQuery.data, showPaidOnly, showUnorderedOnly],
+  );
+  useEffect(() => {
+    if (!ordersQuery.data || !selectedOrderId) return;
+    if (!sourceOrders.some((order) => order.id === selectedOrderId)) {
+      setSelectedOrderId('');
+      setSelectedLineIds([]);
+    }
+  }, [ordersQuery.data, selectedOrderId, sourceOrders]);
+  const purchaseOrderStatuses = useMemo(
+    () => [...new Set((poQuery.data?.items ?? []).map((item) => item.status))].sort(),
+    [poQuery.data],
+  );
+  const filteredPurchaseOrders = useMemo(() => {
+    const keyword = listKeyword.trim().toLocaleLowerCase('ja');
+    return (poQuery.data?.items ?? []).filter((item) => {
+      if (listStatus && item.status !== listStatus) return false;
+      if (!keyword) return true;
+      return `${item.poNo} ${item.salesOrderNo ?? ''} ${item.supplierName} ${item.status}`
+        .toLocaleLowerCase('ja')
+        .includes(keyword);
+    });
+  }, [listKeyword, listStatus, poQuery.data]);
 
   const toggleLine = (lineId: string) => {
     setSelectedLineIds((current) =>
       current.includes(lineId) ? current.filter((id) => id !== lineId) : [...current, lineId],
     );
+  };
+
+  const selectSourceOrder = (orderId: string) => {
+    setSelectedOrderId(orderId);
+    setSelectedLineIds([]);
+    setMessage(null);
+    setError(null);
   };
 
   const submit = () => {
@@ -114,12 +235,11 @@ export function PurchaseOrdersPage() {
     createMutation.mutate({
       salesOrderLineIds: selectedLineIds,
       promisedDate: promisedDate || undefined,
-      note: note || undefined,
     });
   };
 
   return (
-    <main className="page">
+    <main className="page purchase-orders-page">
       <PageHeader
         eyebrow="PURCHASE ORDERS"
         title="発注管理"
@@ -127,56 +247,120 @@ export function PurchaseOrdersPage() {
         showDate={false}
       />
 
-      <div className="alert alert-info" role="note">
-        発注を登録するには、受注明細から「発注を作成・確認」をクリックしてください。
-      </div>
-
       {message ? <SuccessAlert message={message} onDismiss={() => setMessage(null)} /> : null}
       {error ? <ErrorAlert error={error} /> : null}
       {createMutation.isError ? <ErrorAlert error={createMutation.error} /> : null}
 
       <section className="card card-pad">
-          <h2 className="section-title">受注明細から発注を作成</h2>
-          <div className="form-grid">
-            <div className="field span-2">
-              <label htmlFor="sourceOrder">受付の受注</label>
-              <select
-                id="sourceOrder"
-                value={selectedOrderId}
-                onChange={(event) => {
-                  setSelectedOrderId(event.target.value);
-                  setSelectedLineIds([]);
-                }}
-              >
-                <option value="">選択してください</option>
-                {(ordersQuery.data?.items ?? []).map((order) => (
-                  <option key={order.id} value={order.id}>
-                    {order.orderNo}：{order.customerName}（{order.mainProductName}）
-                  </option>
-                ))}
-              </select>
+          <div className="purchase-order-create-layout">
+            <div className="form-grid purchase-order-create-controls">
+              <div className="field">
+                <label htmlFor="sourceOrder">受注明細から発注を作成</label>
+                <select
+                  id="sourceOrder"
+                  value={selectedOrderId}
+                  onChange={(event) => selectSourceOrder(event.target.value)}
+                >
+                  <option value="">選択してください</option>
+                  {sourceOrders.map((order) => (
+                    <option key={order.id} value={order.id} disabled={order.status !== '受付'}>
+                      {order.orderNo}：{order.customerName}（{order.mainProductName}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label htmlFor="promisedDate">納品回答日</label>
+                <input
+                  id="promisedDate"
+                  type="date"
+                  value={promisedDate}
+                  onChange={(event) => setPromisedDate(event.target.value)}
+                />
+              </div>
             </div>
-            <div className="field">
-              <label htmlFor="promisedDate">納品回答日</label>
-              <input
-                id="promisedDate"
-                type="date"
-                value={promisedDate}
-                onChange={(event) => setPromisedDate(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="poNote">備考</label>
-              <input
-                id="poNote"
-                type="text"
-                value={note}
-                onChange={(event) => setNote(event.target.value)}
-              />
+            <div className="purchase-source-orders" aria-label="発注する受注一覧">
+              <div className="purchase-source-orders-heading">
+                <div>
+                  <h3>発注する受注を選択</h3>
+                  <p>受付中の受注から選択してください</p>
+                </div>
+                <div className="purchase-source-orders-filters" aria-label="受注の検索条件">
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={showUnorderedOnly}
+                      onChange={(event) => setShowUnorderedOnly(event.target.checked)}
+                    />
+                    未発注
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={showPaidOnly}
+                      onChange={(event) => setShowPaidOnly(event.target.checked)}
+                    />
+                    入金済み
+                  </label>
+                  <span>{formatNumber(sourceOrders.length)}件</span>
+                </div>
+              </div>
+              {ordersQuery.isLoading ? <LoadingState /> : null}
+              {ordersQuery.isError ? <ErrorAlert error={ordersQuery.error} /> : null}
+              {ordersQuery.data && sourceOrders.length > 0 ? (
+                <div className="purchase-source-orders-table-wrap">
+                  <table className="purchase-source-orders-table">
+                    <thead>
+                      <tr>
+                        <th>受注日</th>
+                        <th>受注番号</th>
+                        <th>主な製品</th>
+                        <th className="align-right">数量</th>
+                        <th className="align-right">金額（税抜）</th>
+                        <th>希望納期</th>
+                        <th aria-label="操作" />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sourceOrders.map((order) => {
+                        const isSelected = order.id === selectedOrderId;
+                        const isSelectable = order.status === '受付';
+                        return (
+                          <tr key={order.id} className={isSelected ? 'selected' : undefined}>
+                            <td className="nowrap">{formatDate(order.orderDate)}</td>
+                            <td className="mono nowrap">{order.orderNo}</td>
+                            <td className="purchase-source-product" title={order.mainProductName}>
+                              {order.mainProductName}
+                            </td>
+                            <td className="align-right nowrap">{formatNumber(order.quantity)}</td>
+                            <td className="align-right amount nowrap">
+                              {formatCurrency(order.totalAmount, order.currency)}
+                            </td>
+                            <td className="nowrap">{formatDate(order.requestedDate)}</td>
+                            <td className="purchase-source-select-cell">
+                              <button
+                                type="button"
+                                className={isSelected ? 'btn btn-primary' : 'btn btn-secondary'}
+                                onClick={() => selectSourceOrder(order.id)}
+                                aria-pressed={isSelected}
+                                disabled={!isSelectable}
+                              >
+                                {isSelected ? '選択中' : isSelectable ? '選択' : order.status}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+              {ordersQuery.data && sourceOrders.length === 0 ? (
+                <div className="purchase-source-orders-empty">検索条件に一致する受注はありません。</div>
+              ) : null}
             </div>
           </div>
 
-          {orderDetailQuery.isLoading ? <LoadingState /> : null}
           {orderDetailQuery.data && selectedOrderLines.length > 0 ? (
             <>
               <div className="table-wrap" style={{ marginTop: 20 }}>
@@ -186,7 +370,7 @@ export function PurchaseOrdersPage() {
                       <th>選択</th>
                       <th>製品</th>
                       <th className="align-right">数量</th>
-                      <th className="align-right">確定単価</th>
+                      <th className="align-right">仕入単価</th>
                       <th className="align-right">金額</th>
                     </tr>
                   </thead>
@@ -207,10 +391,17 @@ export function PurchaseOrdersPage() {
                         </td>
                         <td className="align-right nowrap">{formatNumber(line.quantity)}</td>
                         <td className="align-right amount">
-                          {formatCurrency(line.unitPrice, line.currency)}
+                          {line.supplierUnitCost == null
+                            ? '未設定'
+                            : formatCurrency(line.supplierUnitCost, line.supplierCurrency ?? 'JPY')}
                         </td>
                         <td className="align-right amount">
-                          {formatCurrency(line.unitPrice * line.quantity, line.currency)}
+                          {line.supplierUnitCost == null
+                            ? '—'
+                            : formatCurrency(
+                                line.supplierUnitCost * line.quantity,
+                                line.supplierCurrency ?? 'JPY',
+                              )}
                         </td>
                       </tr>
                     ))}
@@ -240,8 +431,33 @@ export function PurchaseOrdersPage() {
         <div className="card-header">
           <div>
             <h2 className="card-title">発注一覧</h2>
-            <p className="card-subtitle">仕入先ごとにまとめた発注の状況です</p>
           </div>
+        </div>
+        <div className="list-filter-bar" aria-label="発注一覧の検索条件">
+          <label className="list-filter-field">
+            <span>検索</span>
+            <input
+              type="search"
+              value={listKeyword}
+              placeholder="発注番号・受注番号・仕入先を検索"
+              onChange={(event) => setListKeyword(event.target.value)}
+            />
+          </label>
+          <label className="list-filter-field">
+            <span>状態</span>
+            <select value={listStatus} onChange={(event) => setListStatus(event.target.value)}>
+              <option value="">すべて</option>
+              {purchaseOrderStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="list-filter-reset"
+            disabled={!listKeyword && !listStatus}
+            onClick={() => { setListKeyword(''); setListStatus(''); }}
+          >
+            ↻ リセット
+          </button>
         </div>
         {poQuery.isLoading ? <LoadingState /> : null}
         {poQuery.isError ? (
@@ -251,52 +467,96 @@ export function PurchaseOrdersPage() {
         ) : null}
         {poQuery.data ? (
           <PurchaseOrdersTable
-            items={poQuery.data.items}
+            items={filteredPurchaseOrders}
             showAmount
             onEdit={startEditManagement}
+            onDelete={(po) => {
+              setDeletingPo(po);
+              setMessage(null);
+              setError(null);
+            }}
           />
         ) : null}
       </section>
 
+      {deletingPo ? (
+        <div
+          className="app-modal-backdrop confirm-dialog-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !deleteMutation.isPending) setDeletingPo(null);
+          }}
+        >
+          <section className="app-modal confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-po-title">
+            <div className="confirm-dialog-icon" aria-hidden="true">!</div>
+            <h2 id="delete-po-title">発注を削除しますか？</h2>
+            <p>
+              発注 <strong>{deletingPo.poNo}</strong> を削除し、対象の受注明細を「受付」に戻します。
+              輸入・配送・入荷処理が進んでいる場合は削除できません。
+            </p>
+            <div className="app-modal-actions confirm-dialog-actions">
+              <button type="button" className="btn btn-secondary" disabled={deleteMutation.isPending} onClick={() => setDeletingPo(null)}>
+                キャンセル
+              </button>
+              <button type="button" className="btn btn-danger" disabled={deleteMutation.isPending} onClick={() => deleteMutation.mutate(deletingPo.id)}>
+                {deleteMutation.isPending ? '削除中…' : '削除する'}
+              </button>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
       {editingPo ? (
-        <div className="app-modal-backdrop" role="presentation" onMouseDown={(event)=>{if(event.target===event.currentTarget)setEditingPo(null)}}>
-        <section className="app-modal" role="dialog" aria-modal="true" aria-labelledby="packing-title">
+        <div className="app-modal-backdrop" role="presentation" onMouseDown={(event)=>{if(event.target===event.currentTarget&&!managementMutation.isPending){setEditingPo(null);setEditForm(null)}}}>
+        <section className="app-modal app-modal-wide" role="dialog" aria-modal="true" aria-labelledby="packing-title">
           <div className="app-modal-header">
             <h2 className="section-title" style={{ marginBottom: 0 }}>
-              <span id="packing-title">発注 {editingPo.poNo} の梱包情報編集</span>
+              <span id="packing-title">発注 {editingPo.poNo} を編集</span>
             </h2>
             <button
               type="button"
               className="app-modal-close"
-              onClick={() => setEditingPo(null)}
+              onClick={() => { setEditingPo(null); setEditForm(null); }}
               aria-label="閉じる"
             >
               ×
             </button>
           </div>
-          <div className="form-grid">
-            <div className="field">
-              <label>箱</label>
-              <OptionSelect listKey="presence" value={boxStatus} onChange={setBoxStatus} />
+          {editingPoQuery.isLoading || !editForm ? <LoadingState /> : null}
+          {editingPoQuery.isError ? <ErrorAlert error={editingPoQuery.error} /> : null}
+          {managementMutation.isError ? <ErrorAlert error={managementMutation.error} /> : null}
+          {editForm ? <>
+            <div className="info-grid" style={{ marginBottom: 16 }}>
+              <div className="info-item"><span className="info-label">発注番号（変更不可）</span><span className="info-value mono">{editingPo.poNo}</span></div>
+              <div className="info-item"><span className="info-label">受注番号（変更不可）</span><span className="info-value mono">{editingPo.salesOrderNo ?? '—'}</span></div>
             </div>
-            <div className="field">
-              <label>PL</label>
-              <OptionSelect
-                listKey="presence"
-                value={packingListStatus}
-                onChange={setPackingListStatus}
-              />
+            <div className="form-grid">
+              <div className="field"><label htmlFor="poEditSupplier">仕入先</label><select id="poEditSupplier" value={editForm.supplierId} onChange={(e)=>setEditForm({...editForm,supplierId:e.target.value})} required>
+                <option value="">選択してください</option>
+                {(suppliersQuery.data?.items ?? []).map((row)=><option key={row.id} value={row.id}>{String(row.values.supplier_name ?? row.displayValues.supplier_name ?? row.id)}</option>)}
+              </select></div>
+              <div className="field"><label htmlFor="poEditOrderedDate">発注日</label><input id="poEditOrderedDate" type="date" value={editForm.orderedDate} onChange={(e)=>setEditForm({...editForm,orderedDate:e.target.value})} required /></div>
+              <div className="field"><label htmlFor="poEditPromisedDate">納期回答</label><input id="poEditPromisedDate" type="date" value={editForm.promisedDate} onChange={(e)=>setEditForm({...editForm,promisedDate:e.target.value})} /></div>
+              <div className="field"><label htmlFor="poEditStatus">状態</label><select id="poEditStatus" value={editForm.status} onChange={(e)=>setEditForm({...editForm,status:e.target.value})}>{['下書き','発注済','一部入荷','入荷完了','取消'].map((value)=><option key={value}>{value}</option>)}</select></div>
+              <div className="field"><label htmlFor="poEditCurrency">通貨</label><input id="poEditCurrency" value={editForm.currency} maxLength={3} onChange={(e)=>setEditForm({...editForm,currency:e.target.value.toUpperCase()})} required /></div>
+              <div className="field"><label>箱</label><OptionSelect listKey="presence" value={editForm.boxStatus} onChange={(value)=>setEditForm({...editForm,boxStatus:value})} /></div>
+              <div className="field"><label>PL</label><OptionSelect listKey="presence" value={editForm.packingListStatus} onChange={(value)=>setEditForm({...editForm,packingListStatus:value})} /></div>
+              <div className="field"><label htmlFor="poEditPayoneer">Payoneer提出日</label><input id="poEditPayoneer" type="date" value={editForm.payoneerSubmittedDate} onChange={(e)=>setEditForm({...editForm,payoneerSubmittedDate:e.target.value})} /></div>
+              <div className="field span-2"><label htmlFor="poEditNote">備考</label><input id="poEditNote" value={editForm.note} onChange={(e)=>setEditForm({...editForm,note:e.target.value})} /></div>
             </div>
-          </div>
+            <div className="table-wrap" style={{ marginTop: 18 }}><table className="data-table"><thead><tr><th>製品</th><th>数量</th><th>仕入単価</th><th className="align-right">金額</th></tr></thead><tbody>
+              {editForm.lines.map((line,index)=><tr key={line.id}><td><strong>{line.productName}</strong><div className="subtle">{line.productCode}</div></td><td><input type="number" min="1" step="1" value={line.quantity} onChange={(e)=>setEditForm({...editForm,lines:editForm.lines.map((item,i)=>i===index?{...item,quantity:e.target.value}:item)})} /></td><td><input type="number" min="0" step="0.01" value={line.unitCost} onChange={(e)=>setEditForm({...editForm,lines:editForm.lines.map((item,i)=>i===index?{...item,unitCost:e.target.value}:item)})} /></td><td className="align-right amount">{formatCurrency((Number(line.quantity)||0)*(Number(line.unitCost)||0),editForm.currency)}</td></tr>)}
+            </tbody><tfoot><tr><th colSpan={3} className="align-right">合計</th><th className="align-right amount">{formatCurrency(editForm.lines.reduce((sum,line)=>sum+(Number(line.quantity)||0)*(Number(line.unitCost)||0),0),editForm.currency)}</th></tr></tfoot></table></div>
+          </> : null}
           <div className="app-modal-actions">
-            <button type="button" className="btn btn-secondary" onClick={()=>setEditingPo(null)}>キャンセル</button>
+            <button type="button" className="btn btn-secondary" onClick={()=>{setEditingPo(null);setEditForm(null)}}>キャンセル</button>
             <button
               type="button"
               className="btn btn-primary"
-              disabled={managementMutation.isPending}
+              disabled={managementMutation.isPending || !editForm}
               onClick={() => managementMutation.mutate()}
             >
-              {managementMutation.isPending ? '保存中…' : '梱包情報を保存'}
+              {managementMutation.isPending ? '保存中…' : '変更を保存'}
             </button>
           </div>
         </section></div>

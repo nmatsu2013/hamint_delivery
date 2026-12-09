@@ -22,6 +22,7 @@ import { normalizeName } from '../domain/entities/name-normalizer.js';
 export interface MasterRowsQueryInput {
   q?: string;
   isActive?: boolean;
+  customerId?: string;
   sort?: string;
   order?: 'asc' | 'desc';
   limit?: number;
@@ -80,6 +81,7 @@ export class MasterTableService {
       page = await this.uow.repos.masterTables.listRows(definition, {
         q: input.q?.trim() || undefined,
         isActive: input.isActive,
+        customerId: input.customerId,
         sort,
         order,
         limit,

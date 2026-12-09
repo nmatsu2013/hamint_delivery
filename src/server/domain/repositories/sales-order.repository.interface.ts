@@ -19,6 +19,9 @@ export interface SalesOrderIdempotencyRecord {
 
 export interface SalesOrderListParams {
   customer?: string;
+  customerId?: string;
+  productId?: string;
+  requestedDate?: string;
   status?: string;
   orderDateFrom?: string;
   orderDateTo?: string;

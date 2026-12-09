@@ -118,7 +118,7 @@ describe('BillingService', () => {
     );
   });
 
-  it('送付日を設定すると未設定の支払期限が +14 日になる', async () => {
+  it('送付日から支払期限を算出し、入金通知日とアラート日を保存する', async () => {
     const invoice: InvoiceEntity = {
       id: 'inv-1',
       invoiceNo: 'inv261127-01',
@@ -157,13 +157,20 @@ describe('BillingService', () => {
     } as unknown as RepositoryContext;
 
     const service = new BillingService({ repos, run: async (work) => work(repos) });
-    await service.updateSending('inv-1', { sentDate: '2026-11-27', sendMethod: 'mail' }, actor);
+    await service.updateSending('inv-1', {
+      sentDate: '2026-11-27',
+      sendMethod: 'mail',
+      paymentNotifiedDate: '2026-12-02',
+      paymentAlertDate: '2026-12-05',
+    }, actor);
     expect(updateSending).toHaveBeenCalledWith(
       'inv-1',
       expect.objectContaining({
         sentDate: '2026-11-27',
         sendMethod: 'mail',
         dueDate: '2026-12-11',
+        paymentNotifiedDate: '2026-12-02',
+        paymentAlertDate: '2026-12-05',
       }),
       actor.id,
     );
@@ -248,5 +255,69 @@ describe('BillingService', () => {
       actor,
     );
     expect(res3.completedSalesOrderIds).toEqual(['order-1']);
+  });
+
+  it('実入金が請求額に達していない場合は入金済みへ変更しない', async () => {
+    const invoice = {
+      id: 'inv-1', invoiceNo: 'inv261210-01', customerId: 'cust-1', invoiceDate: '2026-12-10',
+      dueDate: null, invoiceType: 'monthly', billingMonth: '2026-12-01', closingDate: '2026-12-31',
+      sentDate: null, sendMethod: null, paymentNotifiedDate: null, documentUrl: null,
+      paymentAlertDate: null, amount: 4290, currency: 'JPY', status: '請求済', paymentStatus: 'unpaid',
+      paymentStatusLabel: '未入金', isActive: true, lines: [], payments: [], paidAmount: 0,
+      unpaidAmount: 4290, salesOrderIds: ['order-1'], createdAt: '', updatedAt: '',
+    } as InvoiceEntity;
+    const updatePaymentStatus = vi.fn();
+    const savePayment = vi.fn();
+    const repos = {
+      invoices: {
+        findById: vi.fn().mockResolvedValue(invoice),
+        getTotalPaidAmount: vi.fn().mockResolvedValue(0),
+        updatePaymentStatus,
+        savePayment,
+      },
+    } as unknown as RepositoryContext;
+    const service = new BillingService({ repos, run: async (work) => work(repos) });
+
+    await expect(service.updatePaymentStatus('inv-1', {
+      toStatus: 'paid', changedOn: '2026-12-10', correction: true, note: '手動変更',
+    }, actor)).rejects.toThrow('入金合計が請求金額に達していないため、入金済みにできません');
+    expect(updatePaymentStatus).not.toHaveBeenCalled();
+    expect(savePayment).not.toHaveBeenCalled();
+  });
+
+  it('請求額を更新し、入金済金額を下回る変更は拒否する', async () => {
+    const invoice = {
+      id: 'inv-1', invoiceNo: 'inv261210-01', customerId: 'cust-1', invoiceDate: '2026-12-10',
+      dueDate: null, invoiceType: 'per_order', billingMonth: null, closingDate: null,
+      sentDate: null, sendMethod: null, paymentNotifiedDate: null, documentUrl: null,
+      paymentAlertDate: null, amount: 4290, currency: 'JPY', status: '一部入金', paymentStatus: 'unpaid',
+      paymentStatusLabel: '未入金', isActive: true, lines: [], payments: [], paidAmount: 1000,
+      unpaidAmount: 3290, salesOrderIds: ['order-1'], createdAt: '', updatedAt: '',
+    } as InvoiceEntity;
+    const updateSending = vi.fn();
+    const saveAmountHistory = vi.fn();
+    const repos = {
+      invoices: {
+        findById: vi.fn().mockResolvedValue(invoice),
+        getTotalPaidAmount: vi.fn().mockResolvedValue(1000),
+        updateSending,
+        saveAmountHistory,
+      },
+      options: { list: vi.fn().mockResolvedValue([]) },
+    } as unknown as RepositoryContext;
+    const service = new BillingService({ repos, run: async (work) => work(repos) });
+
+    await service.updateSending('inv-1', { amount: 5000 }, actor);
+    expect(updateSending).toHaveBeenCalledWith(
+      'inv-1',
+      expect.objectContaining({ amount: 5000 }),
+      actor.id,
+    );
+    expect(saveAmountHistory).toHaveBeenCalledWith(expect.objectContaining({
+      invoiceId: 'inv-1', previousAmount: 4290, newAmount: 5000, currency: 'JPY', changedBy: actor.id,
+    }));
+
+    await expect(service.updateSending('inv-1', { amount: 999 }, actor))
+      .rejects.toThrow('請求額を入金済金額より小さくすることはできません');
   });
 });

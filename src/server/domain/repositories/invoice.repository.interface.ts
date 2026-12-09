@@ -1,5 +1,6 @@
 import type {
   InvoiceEntity,
+  InvoiceAmountHistoryEntity,
   InvoiceLineEntity,
   InvoicePaymentStatusHistoryEntity,
   InvoiceSummaryEntity,
@@ -42,6 +43,8 @@ export interface IInvoiceRepository {
   updatePaymentStatus(id: string, status: PaymentStatus, changedOn: string, actorId?: string): Promise<void>;
   savePaymentStatusHistory(history: InvoicePaymentStatusHistoryEntity): Promise<void>;
   listPaymentStatusHistory(invoiceId: string): Promise<InvoicePaymentStatusHistoryEntity[]>;
+  saveAmountHistory(history: InvoiceAmountHistoryEntity): Promise<void>;
+  listAmountHistory(invoiceId: string): Promise<InvoiceAmountHistoryEntity[]>;
   updateSending(
     id: string,
     input: UpdateInvoiceSendingInput,
@@ -52,6 +55,6 @@ export interface IInvoiceRepository {
   findOrderIdsByInvoiceId(invoiceId: string): Promise<string[]>;
   list(params: InvoiceListParams): Promise<{ items: InvoiceSummaryEntity[]; total: number }>;
   countUnpaid(): Promise<number>;
-  /** 確定済みの請求は物理削除できない（AT-27）。 */
-  delete(id: string): Promise<void>;
+  /** 請求と関連する明細・入金を論理削除する。 */
+  delete(id: string, actorId?: string): Promise<void>;
 }

@@ -3,6 +3,7 @@ import type {
   PurchaseOrderLineEntity,
   PurchaseOrderSummaryEntity,
   UpdatePurchaseOrderManagementInput,
+  UpdatePurchaseOrderInput,
 } from '../domain/entities/purchase-order.entity.js';
 import { normalizePurchaseOrderStatus } from '../domain/entities/status-mapper.js';
 import type { PurchaseOrderStatus } from '../domain/entities/status.js';
@@ -254,6 +255,34 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
     );
   }
 
+  async supplierExists(id: string): Promise<boolean> {
+    const result = await this.db.query<{ exists: boolean }>(
+      `select exists(select 1 from suppliers where id = $1 and is_active) as exists`,
+      [id],
+    );
+    return result.rows[0]?.exists ?? false;
+  }
+
+  async updateEditable(id: string, input: UpdatePurchaseOrderInput, actorId?: string): Promise<void> {
+    const totalAmount = input.lines.reduce((total, line) => total + line.quantity * line.unitCost, 0);
+    await this.db.query(
+      `update purchase_orders set supplier_id=$2, ordered_date=$3, promised_date=$4, status=$5,
+         currency=$6, total_amount=$7, note=$8, box_status=$9, packing_list_status=$10,
+         payoneer_submitted_date=$11, updated_by=$12
+       where id=$1 and is_active`,
+      [id, input.supplierId, input.orderedDate, input.promisedDate, input.status, input.currency,
+       totalAmount, input.note, input.boxStatus, input.packingListStatus,
+       input.payoneerSubmittedDate, actorId ?? null],
+    );
+    for (const line of input.lines) {
+      await this.db.query(
+        `update purchase_order_lines set quantity=$3, unit_cost=$4, currency=$5, updated_by=$6
+         where id=$1 and purchase_order_id=$2 and is_active`,
+        [line.id, id, line.quantity, line.unitCost, input.currency, actorId ?? null],
+      );
+    }
+  }
+
   async updateReceived(orderLineId: string, data: ReceiveUpdateData): Promise<void> {
     await this.db.query(
       `update purchase_order_lines set
@@ -279,6 +308,37 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
     );
   }
 
+  async hasActiveDownstream(id: string): Promise<boolean> {
+    const result = await this.db.query<{ has_downstream: boolean }>(
+      `select (
+         exists(select 1 from import_applications where purchase_order_id = $1 and is_active)
+         or exists(select 1 from shipments where purchase_order_id = $1 and is_active)
+         or exists(
+           select 1 from lots l
+           join purchase_order_lines pol on pol.id = l.purchase_order_line_id
+           where pol.purchase_order_id = $1 and l.is_active
+         )
+       ) as has_downstream`,
+      [id],
+    );
+    return result.rows[0]?.has_downstream ?? false;
+  }
+
+  async delete(id: string, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update purchase_order_lines
+       set is_active = false, updated_by = $2
+       where purchase_order_id = $1 and is_active`,
+      [id, actorId ?? null],
+    );
+    await this.db.query(
+      `update purchase_orders
+       set is_active = false, updated_by = $2
+       where id = $1 and is_active`,
+      [id, actorId ?? null],
+    );
+  }
+
   async list(
     params: PurchaseOrderListParams,
   ): Promise<{ items: PurchaseOrderSummaryEntity[]; total: number }> {
@@ -296,18 +356,24 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
       PoRow & {
         line_count: string;
         total_quantity: string | null;
+        sales_order_no: string | null;
         total_count: string;
       }
     >(
       `select po.*, s.supplier_name,
               coalesce(l.line_count, 0) as line_count,
               coalesce(l.total_quantity, 0) as total_quantity,
+              l.sales_order_no,
               count(*) over() as total_count
        from purchase_orders po
        join suppliers s on s.id = po.supplier_id
        left join lateral (
-         select count(*) as line_count, sum(pol.quantity) as total_quantity
+         select count(*) as line_count,
+                sum(pol.quantity) as total_quantity,
+                string_agg(distinct so.order_no, ' / ' order by so.order_no) as sales_order_no
          from purchase_order_lines pol
+         left join sales_order_lines sol on sol.id = pol.sales_order_line_id and sol.is_active
+         left join sales_orders so on so.id = sol.sales_order_id and so.is_active
          where pol.purchase_order_id = po.id and pol.is_active
        ) l on true
        where ${conditions.join(' and ')}
@@ -319,6 +385,7 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
     const items = result.rows.map((row) => ({
       id: row.id,
       poNo: row.po_no,
+      salesOrderNo: row.sales_order_no,
       supplierName: row.supplier_name ?? '',
       orderedDate: row.ordered_date,
       promisedDate: row.promised_date,

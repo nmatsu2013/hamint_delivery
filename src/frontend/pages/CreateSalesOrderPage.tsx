@@ -5,8 +5,9 @@ import { PageHeader } from '../components/elements/PageHeader';
 import { CustomerPicker } from '../components/CustomerPicker';
 import { OptionSelect } from '../components/elements/OptionSelect';
 import { ErrorAlert, LoadingState } from '../components/elements/StateViews';
-import { getCustomerAddresses, getProducts, resolvePrice } from '../features/master/api/masterApi';
+import { getCustomerAddresses, getCustomers, getProducts, resolvePrice } from '../features/master/api/masterApi';
 import { createSalesOrder } from '../features/salesOrders/api/salesOrdersApi';
+import { ProductSearchDialog, type ProductSelection } from '../features/salesOrders/components/ProductSearchDialog';
 import { useAiOrderHandoffStore } from '../features/aiOrder/store/aiOrderStore';
 import type { AiOrderLineDraft } from '../../shared/ai-order.types';
 import { formatCurrency, todayInputValue } from '../lib/format';
@@ -19,6 +20,10 @@ interface EditableLine {
   pieceQty: string;
   productNote: string;
   unitPrice: number | null;
+  listUnitPrice: number | null;
+  discountRate: number | null;
+  priceSource: 'customer_price' | 'discount_rate' | 'standard' | 'manual' | null;
+  packQty: number | null;
   pricing: boolean;
 }
 
@@ -31,6 +36,10 @@ function newLine(): EditableLine {
     pieceQty: '',
     productNote: '',
     unitPrice: null,
+    listUnitPrice: null,
+    discountRate: null,
+    priceSource: null,
+    packQty: null,
     pricing: false,
   };
 }
@@ -44,8 +53,23 @@ function lineFromDraft(line: AiOrderLineDraft): EditableLine {
     pieceQty: line.pieceQty !== undefined && line.pieceQty !== null ? String(line.pieceQty) : '',
     productNote: line.productNote ?? '',
     unitPrice: line.unitPrice,
+    listUnitPrice: null,
+    discountRate: null,
+    priceSource: null,
+    packQty: null,
     pricing: false,
   };
+}
+
+function priceSourceLabel(line: EditableLine): string {
+  if (line.pricing) return '価格を確認中…';
+  if (line.priceSource === 'customer_price') return `顧客別単価 ${formatCurrency(line.unitPrice ?? 0, 'JPY')}`;
+  if (line.priceSource === 'discount_rate') {
+    return `年間数量割引 ${line.discountRate ?? 0}%適用（標準単価 ${formatCurrency(line.listUnitPrice ?? 0, 'JPY')} → ${formatCurrency(line.unitPrice ?? 0, 'JPY')}）`;
+  }
+  if (line.priceSource === 'standard') return `標準単価 ${formatCurrency(line.unitPrice ?? 0, 'JPY')}`;
+  if (line.priceSource === 'manual') return '手動設定';
+  return '—';
 }
 
 export function CreateSalesOrderPage() {
@@ -70,6 +94,8 @@ export function CreateSalesOrderPage() {
     handoffDraft?.lines.length ? handoffDraft.lines.map(lineFromDraft) : [newLine()],
   );
   const [error, setError] = useState<unknown>(null);
+  const [searchLineKey, setSearchLineKey] = useState<string | null>(null);
+  const searchTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     if (handoffDraft) {
@@ -78,6 +104,8 @@ export function CreateSalesOrderPage() {
   }, [clearHandoff, handoffDraft]);
 
   const productsQuery = useQuery({ queryKey: ['products'], queryFn: getProducts });
+  const customersQuery = useQuery({ queryKey: ['customers'], queryFn: getCustomers });
+  const customerName = customersQuery.data?.items.find((customer) => customer.id === customerId)?.clinicName;
   const addressesQuery = useQuery({
     queryKey: ['customer-addresses', customerId],
     queryFn: () => getCustomerAddresses(customerId),
@@ -112,15 +140,84 @@ export function CreateSalesOrderPage() {
     setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
   };
 
+  const applyProduct = (
+    line: EditableLine,
+    product: {
+      productId: string;
+      unit: string;
+      packQty: number;
+      unitPrice: number | null;
+      listUnitPrice: number | null;
+      discountRate: number | null;
+      priceSource: EditableLine['priceSource'];
+    },
+  ) => {
+    const autoPiece = String(line.quantity * (product.packQty || 1));
+    const previousAuto = line.packQty ? String(line.quantity * line.packQty) : '';
+    let pieceQty = line.pieceQty;
+    if (line.pieceQty.trim() === '' || line.pieceQty === previousAuto) {
+      pieceQty = autoPiece;
+    } else if (!window.confirm('本数を入力済みです。数量 × 入数で上書きしますか？')) {
+      pieceQty = line.pieceQty;
+    } else {
+      pieceQty = autoPiece;
+    }
+    updateLine(line.key, {
+      productId: product.productId,
+      orderUnit: product.unit,
+      packQty: product.packQty,
+      unitPrice: product.unitPrice,
+      listUnitPrice: product.listUnitPrice,
+      discountRate: product.discountRate,
+      priceSource: product.priceSource,
+      pieceQty,
+      pricing: false,
+    });
+  };
+
   const selectProduct = async (line: EditableLine, productId: string) => {
-    updateLine(line.key, { productId, unitPrice: null, pricing: Boolean(productId && customerId) });
-    if (!productId || !customerId) return;
+    if (!productId) {
+      updateLine(line.key, {
+        productId: '',
+        orderUnit: null,
+        unitPrice: null,
+        listUnitPrice: null,
+        discountRate: null,
+        priceSource: null,
+        packQty: null,
+        pricing: false,
+      });
+      return;
+    }
+    const product = products.find((entry) => entry.id === productId);
+    if (product) {
+      applyProduct(line, {
+        productId,
+        unit: product.unit,
+        packQty: product.packQty,
+        unitPrice: null,
+        listUnitPrice: null,
+        discountRate: null,
+        priceSource: null,
+      });
+    } else {
+      updateLine(line.key, { productId });
+    }
+    if (!customerId) return;
+    updateLine(line.key, { pricing: true });
     try {
       const result = await resolvePrice(customerId, productId);
       setLines((current) =>
         current.map((entry) =>
           entry.key === line.key && entry.productId === productId
-            ? { ...entry, unitPrice: result.unitPrice, pricing: false }
+            ? {
+                ...entry,
+                unitPrice: result.unitPrice,
+                listUnitPrice: result.listUnitPrice,
+                discountRate: result.discountRate,
+                priceSource: result.source,
+                pricing: false,
+              }
             : entry,
         ),
       );
@@ -128,6 +225,57 @@ export function CreateSalesOrderPage() {
       setError(caught);
       updateLine(line.key, { pricing: false });
     }
+  };
+
+  const handleDialogSelect = (selection: ProductSelection) => {
+    const line = lines.find((entry) => entry.key === searchLineKey);
+    if (!line) return;
+    if (selection.customer.id !== customerId) {
+      setCustomerId(selection.customer.id);
+      setShipToId('');
+    }
+    applyProduct(line, {
+      productId: selection.product.productId,
+      unit: selection.product.unit,
+      packQty: selection.product.packQty,
+      unitPrice: selection.product.unitPrice,
+      listUnitPrice: selection.product.listUnitPrice,
+      discountRate: selection.product.discountRate,
+      priceSource: selection.product.priceSource,
+    });
+    setSearchLineKey(null);
+    window.setTimeout(() => searchTriggerRef.current?.focus(), 0);
+  };
+
+  const refreshPrices = async (nextCustomerId: string) => {
+    const targets = lines.filter((line) => line.productId);
+    if (targets.length === 0) return;
+    setLines((current) => current.map((entry) => (entry.productId ? { ...entry, pricing: true } : entry)));
+    await Promise.all(
+      targets.map(async (line) => {
+        try {
+          const result = await resolvePrice(nextCustomerId, line.productId);
+          setLines((current) =>
+            current.map((entry) =>
+              entry.key === line.key
+                ? {
+                    ...entry,
+                    unitPrice: result.unitPrice,
+                    listUnitPrice: result.listUnitPrice,
+                    discountRate: result.discountRate,
+                    priceSource: result.source,
+                    pricing: false,
+                  }
+                : entry,
+            ),
+          );
+        } catch {
+          setLines((current) =>
+            current.map((entry) => (entry.key === line.key ? { ...entry, pricing: false } : entry)),
+          );
+        }
+      }),
+    );
   };
 
   const submit = () => {
@@ -203,6 +351,20 @@ export function CreateSalesOrderPage() {
               onChange={(next) => {
                 setCustomerId(next);
                 setShipToId('');
+                if (next) {
+                  void refreshPrices(next);
+                } else {
+                  setLines((current) =>
+                    current.map((line) => ({
+                      ...line,
+                      unitPrice: null,
+                      listUnitPrice: null,
+                      discountRate: null,
+                      priceSource: null,
+                      pricing: false,
+                    })),
+                  );
+                }
               }}
             />
           </div>
@@ -285,13 +447,28 @@ export function CreateSalesOrderPage() {
           <h2 className="section-title" style={{ marginBottom: 0 }}>
             受注明細
           </h2>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={() => setLines((current) => [...current, newLine()])}
-          >
-            ＋ 明細を追加
-          </button>
+          <div className="inline" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={!customerId}
+              title={customerId ? '顧客別価格を別タブで開きます' : '先に顧客を選択してください'}
+              onClick={() => {
+                if (customerId) {
+                  window.open(`/master?table=customer_prices&customerId=${customerId}`, '_blank', 'noopener');
+                }
+              }}
+            >
+              顧客別価格を確認
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setLines((current) => [...current, newLine()])}
+            >
+              ＋ 明細を追加
+            </button>
+          </div>
         </div>
 
         {lines.map((line, index) => (
@@ -311,17 +488,30 @@ export function CreateSalesOrderPage() {
             <div className="form-grid three">
               <div className="field span-2">
                 <label className="required">製品</label>
-                <select
-                  value={line.productId}
-                  onChange={(event) => void selectProduct(line, event.target.value)}
-                >
-                  <option value="">選択してください</option>
-                  {products.map((product) => (
-                    <option key={product.id} value={product.id}>
-                      {product.productCode}：{product.productName}（{product.modelNo}）
-                    </option>
-                  ))}
-                </select>
+                <div className="inline" style={{ gap: 8 }}>
+                  <select
+                    style={{ flex: 1 }}
+                    value={line.productId}
+                    onChange={(event) => void selectProduct(line, event.target.value)}
+                  >
+                    <option value="">選択してください</option>
+                    {products.map((product) => (
+                      <option key={product.id} value={product.id}>
+                        {product.productCode}：{product.productName}（{product.modelNo}）
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={(event) => {
+                      searchTriggerRef.current = event.currentTarget;
+                      setSearchLineKey(line.key);
+                    }}
+                  >
+                    製品検索
+                  </button>
+                </div>
               </div>
               <div className="field">
                 <label className="required">数量</label>
@@ -364,15 +554,26 @@ export function CreateSalesOrderPage() {
                 />
               </div>
             </div>
-            <div className="inline">
+            <div className="inline" style={{ flexWrap: 'wrap', gap: 12 }}>
               <span className="subtle">確定単価（自動）</span>
               <span className="amount">
                 {line.pricing
-                  ? '取得中…'
+                  ? '価格を確認中…'
                   : line.unitPrice !== null
                     ? formatCurrency(line.unitPrice, 'JPY')
                     : '—'}
               </span>
+              <span className="subtle">{priceSourceLabel(line)}</span>
+              {customerId ? (
+                <a
+                  className="subtle"
+                  href={`/master?table=customer_discount_rates&customerId=${customerId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  年間割引を確認
+                </a>
+              ) : null}
               <span className="subtle">金額</span>
               <span className="amount">
                 {formatCurrency(line.quantity * (line.unitPrice ?? 0), 'JPY')}
@@ -403,6 +604,18 @@ export function CreateSalesOrderPage() {
           </button>
         </div>
       </section>
+
+      <ProductSearchDialog
+        open={searchLineKey !== null}
+        customerId={customerId}
+        customerName={customerName}
+        date={(handoffDraft?.requestedDate ?? requestedDate) || undefined}
+        onClose={() => {
+          setSearchLineKey(null);
+          window.setTimeout(() => searchTriggerRef.current?.focus(), 0);
+        }}
+        onSelect={handleDialogSelect}
+      />
     </main>
   );
 }

@@ -9,6 +9,9 @@ export const PaginationSchema = z.object({
 
 export const SalesOrderListQuerySchema = PaginationSchema.extend({
   customer: z.string().optional(),
+  customerId: z.string().uuid().optional(),
+  productId: z.string().uuid().optional(),
+  requestedDate: dateString.optional(),
   status: z.string().optional(),
   orderDateFrom: dateString.optional(),
   orderDateTo: dateString.optional(),
@@ -82,6 +85,14 @@ export const PriceResolveQuerySchema = z.object({
 export const ProductSearchQuerySchema = z.object({
   search: z.string().trim().min(1).max(100).optional(),
   limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const OrderProductSearchQuerySchema = z.object({
+  customerId: z.string().uuid(),
+  productName: z.string().trim().max(100).optional(),
+  date: dateString.optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  offset: z.coerce.number().int().min(0).optional(),
 });
 
 export const AuditLogQuerySchema = PaginationSchema.extend({

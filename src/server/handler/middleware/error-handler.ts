@@ -20,6 +20,12 @@ const STATUS_BY_CODE: Record<string, ContentfulStatusCode> = {
   AI_UPSTREAM_ERROR: 502,
   AI_TIMEOUT: 504,
   IDEMPOTENCY_KEY_REUSED: 409,
+  // 顧客・医師の入力履歴
+  INVALID_PERIOD: 400,
+  HISTORY_NOT_FOUND: 404,
+  PERIOD_OVERLAP: 409,
+  CURRENT_HISTORY_REQUIRED: 409,
+  CONCURRENT_UPDATE: 409,
 };
 
 export function handleError(error: Error, c: Context): Response {

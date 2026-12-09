@@ -1,5 +1,6 @@
 import type {
   ImportApplicationEntity,
+  ImportApplicationFeeEntity,
   ImportDocumentEntity,
   UpdateImportApplicationStatusInput,
 } from '../domain/entities/import-application.entity.js';
@@ -16,6 +17,7 @@ interface ApplicationRow {
   purchase_order_id: string;
   po_no?: string;
   application_type: string;
+  application_type_id: string | null;
   applied_date: string | null;
   status: string;
   confirmed_date: string | null;
@@ -52,6 +54,24 @@ interface DocumentRow {
   is_active: boolean;
 }
 
+interface FeeRow {
+  id: string; application_id: string; fee_type_id: string; type_code: string; type_name: string;
+  calculation_method: 'fixed'|'rate'|'actual'; amount: string; rate: string|null;
+  currency: string; is_active: boolean;
+}
+
+function mapFee(row: FeeRow): ImportApplicationFeeEntity {
+  const amount = toNumber(row.amount);
+  const rate = toNullableNumber(row.rate);
+  return {
+    id: row.id, applicationId: row.application_id, feeTypeId: row.fee_type_id,
+    feeTypeCode: row.type_code, feeTypeName: row.type_name,
+    calculationMethod: row.calculation_method, amount, rate, currency: row.currency,
+    calculatedAmount: row.calculation_method === 'rate' ? amount * (rate ?? 0) / 100 : amount,
+    isActive: row.is_active,
+  };
+}
+
 function mapDocument(row: DocumentRow): ImportDocumentEntity {
   return {
     id: row.id,
@@ -66,6 +86,7 @@ function mapDocument(row: DocumentRow): ImportDocumentEntity {
 function mapApplication(
   row: ApplicationRow,
   documents: ImportDocumentEntity[],
+  fees: ImportApplicationFeeEntity[],
 ): ImportApplicationEntity {
   return {
     id: row.id,
@@ -73,6 +94,7 @@ function mapApplication(
     purchaseOrderId: row.purchase_order_id,
     purchaseOrderNo: row.po_no,
     applicationType: row.application_type,
+    applicationTypeId: row.application_type_id,
     appliedDate: row.applied_date,
     status: normalizeImportApplicationStatus(row.status),
     confirmedDate: row.confirmed_date,
@@ -97,6 +119,7 @@ function mapApplication(
     currency: row.currency,
     isActive: row.is_active,
     documents,
+    fees,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -120,6 +143,16 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
     return result.rows.map(mapDocument);
   }
 
+  private async findFees(applicationId: string): Promise<ImportApplicationFeeEntity[]> {
+    const result = await this.db.query<FeeRow>(
+      `select f.*, t.type_code, t.type_name, t.calculation_method
+       from import_application_fees f join import_fee_types t on t.id=f.fee_type_id
+       where f.application_id=$1 and f.is_active order by t.sort_order, f.created_at`,
+      [applicationId],
+    );
+    return result.rows.map(mapFee);
+  }
+
   async findById(id: string): Promise<ImportApplicationEntity | null> {
     const result = await this.db.query<ApplicationRow>(
       `${APPLICATION_SELECT} where ia.id = $1 and ia.is_active`,
@@ -129,7 +162,7 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
     if (!row) {
       return null;
     }
-    return mapApplication(row, await this.findDocuments(row.id));
+    return mapApplication(row, await this.findDocuments(row.id), await this.findFees(row.id));
   }
 
   async findByPurchaseOrderId(purchaseOrderId: string): Promise<ImportApplicationEntity | null> {
@@ -273,6 +306,45 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
     );
   }
 
+  async findApplicationType(id: string): Promise<{ id: string; typeName: string } | null> {
+    const result = await this.db.query<{id:string;type_name:string}>(
+      `select id,type_name from import_application_types where id=$1 and is_active`, [id],
+    );
+    const row=result.rows[0]; return row ? {id:row.id,typeName:row.type_name} : null;
+  }
+
+  async findFeeTypes(ids: string[]): Promise<Array<{id:string;calculationMethod:'fixed'|'rate'|'actual'}>> {
+    if (ids.length===0) return [];
+    const result=await this.db.query<{id:string;calculation_method:'fixed'|'rate'|'actual'}>(
+      `select id,calculation_method from import_fee_types where id=any($1::uuid[]) and is_active`, [ids],
+    );
+    return result.rows.map(row=>({id:row.id,calculationMethod:row.calculation_method}));
+  }
+
+  async updateTypeAndFees(
+    id: string,
+    applicationType: {id:string;typeName:string},
+    fees: Array<Pick<ImportApplicationFeeEntity,'id'|'feeTypeId'|'amount'|'rate'|'currency'>>,
+    actorId?: string,
+  ): Promise<void> {
+    await this.db.query(
+      `update import_applications set application_type_id=$2, application_type=$3, updated_by=$4 where id=$1`,
+      [id,applicationType.id,applicationType.typeName,actorId??null],
+    );
+    await this.db.query(
+      `update import_application_fees set is_active=false,updated_by=$2
+       where application_id=$1 and is_active`, [id,actorId??null],
+    );
+    for(const fee of fees){
+      await this.db.query(
+        `insert into import_application_fees
+          (id,application_id,fee_type_id,amount,rate,currency,is_active,created_by,updated_by)
+         values($1,$2,$3,$4,$5,$6,true,$7,$7)`,
+        [fee.id,id,fee.feeTypeId,fee.amount,fee.rate,fee.currency,actorId??null],
+      );
+    }
+  }
+
   async list(
     params: ImportApplicationListParams,
   ): Promise<{ items: ImportApplicationEntity[]; total: number }> {
@@ -298,7 +370,7 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
 
     const items: ImportApplicationEntity[] = [];
     for (const row of result.rows) {
-      items.push(mapApplication(row, await this.findDocuments(row.id)));
+      items.push(mapApplication(row, await this.findDocuments(row.id), await this.findFees(row.id)));
     }
     return { items, total: toNumber(result.rows[0]?.total_count) };
   }

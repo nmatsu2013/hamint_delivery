@@ -7,10 +7,12 @@ import type { IUnitOfWork } from '../../src/server/domain/repositories/unit-of-w
 function makeService(options: {
   customerPrice?: number | null;
   standardPrice?: number | null;
+  discountRate?: number | null;
 }) {
   const prices = {
     resolveCustomerUnitPrice: vi.fn().mockResolvedValue(options.customerPrice ?? null),
     resolveStandardUnitPrice: vi.fn().mockResolvedValue(options.standardPrice ?? null),
+    resolveCustomerDiscountRate: vi.fn().mockResolvedValue(options.discountRate ?? null),
     resolveSupplierCost: vi.fn(),
   };
   const repos = { prices } as unknown as RepositoryContext;
@@ -45,5 +47,32 @@ describe('PriceService (UC-01)', () => {
     await expect(service.resolveUnitPrice('c1', 'p1', '2026/11/24')).rejects.toThrow(
       '単価適用日が不正です',
     );
+  });
+
+  it('標準単価1,005円に年間割引10%を適用すると904円になる', async () => {
+    const { service, prices } = makeService({ standardPrice: 1005, discountRate: 10 });
+    const result = await service.resolveDetailedWith({ prices } as unknown as RepositoryContext, 'c1', 'p1', '2026-12-09');
+    expect(result).toEqual({
+      unitPrice: 904,
+      listUnitPrice: 1005,
+      discountRate: 10,
+      source: 'discount_rate',
+    });
+  });
+
+  it('顧客別単価がある場合は年間割引を重複適用しない', async () => {
+    const { service, prices } = makeService({
+      customerPrice: 900,
+      standardPrice: 1005,
+      discountRate: 10,
+    });
+    const result = await service.resolveDetailedWith({ prices } as unknown as RepositoryContext, 'c1', 'p1', '2026-12-09');
+    expect(result).toEqual({
+      unitPrice: 900,
+      listUnitPrice: null,
+      discountRate: null,
+      source: 'customer_price',
+    });
+    expect(prices.resolveCustomerDiscountRate).not.toHaveBeenCalled();
   });
 });

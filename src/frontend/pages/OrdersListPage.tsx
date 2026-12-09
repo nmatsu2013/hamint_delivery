@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/StateViews';
 import { CsvTransferButtons } from '../components/CsvTransferButtons';
-import { AiOrderPanel } from '../features/aiOrder/components/AiOrderPanel';
 import { KpiCards } from '../features/salesOrders/components/KpiCards';
 import {
   OrderFilterControl,
@@ -29,13 +28,6 @@ const EMPTY_FILTERS: OrderFilters = {
 
 export function OrdersListPage() {
   const queryClient = useQueryClient();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const aiOpen = searchParams.get('ai') === '1';
-  const closeAiPanel = () => {
-    const next = new URLSearchParams(searchParams);
-    next.delete('ai');
-    setSearchParams(next, { replace: true });
-  };
   const [filterInputs, setFilterInputs] = useState<OrderFilters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<OrderFilters>(EMPTY_FILTERS);
   const [searchInput, setSearchInput] = useState('');
@@ -111,7 +103,7 @@ export function OrdersListPage() {
   const importCsv=async(rows:CsvRow[])=>{const groups=new Map<string,CsvRow[]>();rows.forEach((row,index)=>{const key=required(row,'import_key',index+2);groups.set(key,[...(groups.get(key)??[]),row])});for(const groupRows of groups.values()){const first=groupRows[0];await createSalesOrder({customerId:required(first,'customer_id',2),shipToId:required(first,'ship_to_id',2),requestedDate:first.requested_date||undefined,note:first.note||undefined,salesRep:first.sales_rep||null,orderChannel:first.order_channel||null,dealType:first.deal_type||null,billingNote:first.billing_note||null,lines:groupRows.map((row,index)=>({productId:required(row,'product_id',index+2),quantity:Number(required(row,'quantity',index+2)),orderUnit:row.order_unit||null,pieceQty:row.piece_qty?Number(row.piece_qty):null,productNote:row.product_note||null}))})}await queryClient.invalidateQueries({queryKey:['sales-orders']});await queryClient.invalidateQueries({queryKey:['dashboard-kpis']})};
 
   return (
-    <div className="orders-ai-workspace" data-ai-open={aiOpen}>
+    <div>
       <main className="page orders-page orders-list-pane">
       <div className="orders-page-header">
         <div>
@@ -141,11 +133,16 @@ export function OrdersListPage() {
             }}
           />
           <div className="orders-tools">
-            <SearchInput value={searchInput} onChange={setSearchInput} />
-            <CsvTransferButtons onExport={exportCsv} onImport={importCsv} onMessage={(message,error)=>{setTransferMessage(message);setTransferError(error??null)}}/>
-            <Link to="/orders/new" className="btn btn-primary btn-sm">
-              ＋ 新規受注
-            </Link>
+            <div className="list-filter-field orders-keyword-filter">
+              <span>キーワード検索</span>
+              <SearchInput value={searchInput} onChange={setSearchInput} />
+            </div>
+            <div className="orders-tool-actions">
+              <CsvTransferButtons onExport={exportCsv} onImport={importCsv} onMessage={(message,error)=>{setTransferMessage(message);setTransferError(error??null)}}/>
+              <Link to="/orders/new" className="btn btn-primary btn-sm">
+                ＋ 新規受注
+              </Link>
+            </div>
           </div>
         </div>
 
@@ -185,7 +182,6 @@ export function OrdersListPage() {
         </div>
       </section>
       </main>
-      {aiOpen ? <AiOrderPanel onClose={closeAiPanel} /> : null}
       {selectedOrderId ? (
         <div
           className="order-detail-drawer-overlay"

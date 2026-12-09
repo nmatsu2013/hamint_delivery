@@ -24,6 +24,10 @@ export function getPurchaseOrder(id: string) {
   return api.get<PurchaseOrder>(`/purchase-orders/${id}`);
 }
 
+export function deletePurchaseOrder(id: string) {
+  return api.delete<void>(`/purchase-orders/${id}`);
+}
+
 export function createPurchaseOrdersFromSo(payload: {
   salesOrderLineIds: string[];
   promisedDate?: string;
@@ -41,6 +45,24 @@ export function updatePurchaseOrderManagement(
   },
 ) {
   return api.patch<PurchaseOrder>(`/purchase-orders/${id}/management`, payload);
+}
+
+export function updatePurchaseOrder(
+  id: string,
+  payload: {
+    supplierId: string;
+    orderedDate: string;
+    promisedDate: string | null;
+    status: string;
+    currency: string;
+    note: string | null;
+    boxStatus: string | null;
+    packingListStatus: string | null;
+    payoneerSubmittedDate: string | null;
+    lines: Array<{ id: string; quantity: number; unitCost: number }>;
+  },
+) {
+  return api.patch<PurchaseOrder>(`/purchase-orders/${id}`, payload);
 }
 
 export function inspectPurchaseOrderLine(

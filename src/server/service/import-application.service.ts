@@ -82,6 +82,7 @@ export class ImportApplicationService {
         ),
         purchaseOrderId: input.purchaseOrderId,
         applicationType: input.applicationType ?? '輸入申請（種別は要確認）',
+        applicationTypeId: null,
         appliedDate: input.appliedDate ?? null,
         status: input.appliedDate
           ? IMPORT_APPLICATION_STATUS.APPLIED
@@ -108,6 +109,7 @@ export class ImportApplicationService {
         currency: 'JPY',
         isActive: true,
         documents,
+        fees: [],
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       };
@@ -137,6 +139,36 @@ export class ImportApplicationService {
     }
     return this.uow.run(async (repos) => {
       const current = ensureFound(await repos.importApplications.findById(id), '輸入申請', id);
+      if (input.applicationTypeId !== undefined || input.fees !== undefined) {
+        const typeId = input.applicationTypeId ?? current.applicationTypeId;
+        if (!typeId) throw new ValidationError('申請種別を選択してください');
+        const applicationType = await repos.importApplications.findApplicationType(typeId);
+        if (!applicationType) throw new ValidationError('選択した申請種別は使用できません');
+        const feeInputs = input.fees ?? current.fees.map(fee => ({
+          feeTypeId: fee.feeTypeId, amount: fee.amount, rate: fee.rate, currency: fee.currency,
+        }));
+        const feeTypeIds = feeInputs.map(fee => fee.feeTypeId);
+        if (new Set(feeTypeIds).size !== feeTypeIds.length) {
+          throw new ValidationError('同じ料金種別を複数登録することはできません');
+        }
+        const feeTypes = await repos.importApplications.findFeeTypes(feeTypeIds);
+        if (feeTypes.length !== feeTypeIds.length) throw new ValidationError('使用できない料金種別があります');
+        const methodById = new Map(feeTypes.map(type => [type.id, type.calculationMethod]));
+        for (const fee of feeInputs) {
+          if (!Number.isFinite(fee.amount) || fee.amount < 0) throw new ValidationError('金額は0以上で入力してください');
+          if (!/^[A-Z]{3}$/.test(fee.currency)) throw new ValidationError('通貨は3文字の英大文字で入力してください');
+          if (methodById.get(fee.feeTypeId) === 'rate' &&
+              (fee.rate == null || !Number.isFinite(fee.rate) || fee.rate < 0)) {
+            throw new ValidationError('率計算の料金には0以上の率を入力してください');
+          }
+        }
+        await repos.importApplications.updateTypeAndFees(
+          id,
+          applicationType,
+          feeInputs.map(fee => ({...fee, id: randomUUID(), rate: methodById.get(fee.feeTypeId)==='rate' ? fee.rate ?? 0 : null})),
+          actor.id,
+        );
+      }
       const mhlwStatus = input.mhlwStatus ?? input.status;
       const mhlwOption = mhlwStatus
         ? await repos.options.findByValue('mhlw_status', mhlwStatus)

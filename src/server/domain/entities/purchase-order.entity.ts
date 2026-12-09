@@ -48,6 +48,7 @@ export interface PurchaseOrderEntity {
 export interface PurchaseOrderSummaryEntity {
   id: string;
   poNo: string;
+  salesOrderNo: string | null;
   supplierName: string;
   orderedDate: string;
   promisedDate: string | null;
@@ -65,6 +66,19 @@ export interface UpdatePurchaseOrderManagementInput {
   boxStatus?: string | null;
   packingListStatus?: string | null;
   payoneerSubmittedDate?: string | null;
+}
+
+export interface UpdatePurchaseOrderInput {
+  supplierId: string;
+  orderedDate: string;
+  promisedDate: string | null;
+  status: PurchaseOrderStatus;
+  currency: string;
+  note: string | null;
+  boxStatus: string | null;
+  packingListStatus: string | null;
+  payoneerSubmittedDate: string | null;
+  lines: Array<{ id: string; quantity: number; unitCost: number }>;
 }
 
 export interface CreatePurchaseOrderInput {

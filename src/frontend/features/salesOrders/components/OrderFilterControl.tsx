@@ -71,21 +71,23 @@ export function OrderFilterControl({ values, onChange, onClear }: Props) {
 
       <label className="order-filter-item order-filter-date-range">
         <span>受注日</span>
-        <input
-          type="date"
-          value={values.orderDateFrom}
-          max={values.orderDateTo || undefined}
-          onChange={(event) => onChange('orderDateFrom', event.target.value)}
-          aria-label="受注日の開始日"
-        />
-        <b aria-hidden="true">〜</b>
-        <input
-          type="date"
-          value={values.orderDateTo}
-          min={values.orderDateFrom || undefined}
-          onChange={(event) => onChange('orderDateTo', event.target.value)}
-          aria-label="受注日の終了日"
-        />
+        <span className="order-filter-date-range-control">
+          <input
+            type="date"
+            value={values.orderDateFrom}
+            max={values.orderDateTo || undefined}
+            onChange={(event) => onChange('orderDateFrom', event.target.value)}
+            aria-label="受注日の開始日"
+          />
+          <b aria-hidden="true">〜</b>
+          <input
+            type="date"
+            value={values.orderDateTo}
+            min={values.orderDateFrom || undefined}
+            onChange={(event) => onChange('orderDateTo', event.target.value)}
+            aria-label="受注日の終了日"
+          />
+        </span>
       </label>
 
       {DATE_FILTERS.map(({ field, label }) => (
@@ -99,11 +101,9 @@ export function OrderFilterControl({ values, onChange, onClear }: Props) {
         </label>
       ))}
 
-      {hasFilter ? (
-        <button type="button" className="order-filter-clear" onClick={onClear}>
-          すべてクリア
-        </button>
-      ) : null}
+      <button type="button" className="order-filter-clear" disabled={!hasFilter} onClick={onClear}>
+        ↻ リセット
+      </button>
     </div>
   );
 }

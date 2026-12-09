@@ -9,12 +9,27 @@ export interface ImportDocumentEntity {
   isActive: boolean;
 }
 
+export interface ImportApplicationFeeEntity {
+  id: string;
+  applicationId: string;
+  feeTypeId: string;
+  feeTypeCode: string;
+  feeTypeName: string;
+  calculationMethod: 'fixed' | 'rate' | 'actual';
+  amount: number;
+  rate: number | null;
+  currency: string;
+  calculatedAmount: number;
+  isActive: boolean;
+}
+
 export interface ImportApplicationEntity {
   id: string;
   applicationNo: string;
   purchaseOrderId: string;
   purchaseOrderNo?: string;
   applicationType: string;
+  applicationTypeId: string | null;
   appliedDate: string | null;
   status: ImportApplicationStatus;
   confirmedDate: string | null;
@@ -39,6 +54,7 @@ export interface ImportApplicationEntity {
   currency: string;
   isActive: boolean;
   documents: ImportDocumentEntity[];
+  fees: ImportApplicationFeeEntity[];
   createdAt: string;
   updatedAt: string;
 }
@@ -77,4 +93,6 @@ export interface UpdateImportApplicationStatusInput {
   importConsumptionTax?: number;
   customsFee?: number;
   otherCosts?: number;
+  applicationTypeId?: string;
+  fees?: Array<{ feeTypeId: string; amount: number; rate?: number | null; currency: string }>;
 }

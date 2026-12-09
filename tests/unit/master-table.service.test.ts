@@ -32,11 +32,11 @@ function makeService() {
 }
 
 describe('MasterTableService', () => {
-  it('30テーブルのメタデータを返す', () => {
+  it('31テーブルのメタデータを返す', () => {
     const { service } = makeService();
     const tables = service.listTables();
-    expect(tables).toHaveLength(30);
-    expect(tables.filter((table) => table.category === 'master')).toHaveLength(13);
+    expect(tables).toHaveLength(31);
+    expect(tables.filter((table) => table.category === 'master')).toHaveLength(14);
     expect(tables.filter((table) => table.category === 'transaction')).toHaveLength(16);
     expect(tables.filter((table) => table.category === 'audit')).toHaveLength(1);
   });

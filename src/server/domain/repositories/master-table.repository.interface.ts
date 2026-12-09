@@ -3,6 +3,8 @@ import type { MasterTableDefinition, MasterTableRow } from '../entities/master-t
 export interface MasterTableRowsQuery {
   q?: string;
   isActive?: boolean;
+  /** 許可された外部キー（customer_id）での絞り込み。 */
+  customerId?: string;
   sort: string;
   order: 'asc' | 'desc';
   limit: number;

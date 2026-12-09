@@ -97,6 +97,33 @@ export class PgProductRepository implements IProductRepository {
     return result.rows.map(mapProduct);
   }
 
+  async searchPage(
+    keyword: string,
+    limit: number,
+    offset: number,
+  ): Promise<{ items: ProductEntity[]; total: number }> {
+    const trimmed = keyword.trim();
+    const pattern = `%${escapeLikePattern(trimmed)}%`;
+    const filter = trimmed
+      ? `(p.product_code ilike $1 or p.product_name ilike $1 or p.product_name_kr ilike $1
+          or p.product_name_en ilike $1 or p.model_no ilike $1 or p.spec_note ilike $1)`
+      : 'true';
+    const params: unknown[] = trimmed ? [pattern] : [];
+    const countResult = await this.db.query<{ total: string }>(
+      `select count(*) as total from products p where p.is_active and ${filter}`,
+      params,
+    );
+    const dataParams = [...params, limit, offset];
+    const result = await this.db.query<ProductRow>(
+      `${PRODUCT_SELECT}
+       where p.is_active and ${filter}
+       order by p.product_code asc
+       limit $${dataParams.length - 1} offset $${dataParams.length}`,
+      dataParams,
+    );
+    return { items: result.rows.map(mapProduct), total: Number(countResult.rows[0]?.total ?? 0) };
+  }
+
   async findById(id: string): Promise<ProductEntity | null> {
     const result = await this.db.query<ProductRow>(
       `${PRODUCT_SELECT} where p.id = $1 and p.is_active`,

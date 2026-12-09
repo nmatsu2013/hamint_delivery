@@ -34,6 +34,11 @@ export interface SalesOrderLine {
   supplierId?: string;
   quantity: number;
   unitPrice: number;
+  supplierUnitCost?: number | null;
+  supplierCurrency?: string | null;
+  listUnitPrice?: number | null;
+  discountRate?: number | null;
+  priceSource?: 'customer_price' | 'discount_rate' | 'standard' | 'manual' | null;
   orderUnit: string | null;
   pieceQty: number | null;
   productNote: string | null;
@@ -135,6 +140,7 @@ export interface PurchaseOrder {
 export interface PurchaseOrderSummary {
   id: string;
   poNo: string;
+  salesOrderNo: string | null;
   supplierName: string;
   orderedDate: string;
   promisedDate: string | null;
@@ -163,6 +169,7 @@ export interface ImportApplication {
   purchaseOrderId: string;
   purchaseOrderNo?: string;
   applicationType: string;
+  applicationTypeId: string | null;
   appliedDate: string | null;
   status: string;
   confirmedDate: string | null;
@@ -184,6 +191,19 @@ export interface ImportApplication {
   currency: string;
   isActive: boolean;
   documents: ImportDocument[];
+  fees: Array<{
+    id: string;
+    applicationId: string;
+    feeTypeId: string;
+    feeTypeCode: string;
+    feeTypeName: string;
+    calculationMethod: 'fixed'|'rate'|'actual';
+    amount: number;
+    rate: number | null;
+    currency: string;
+    calculatedAmount: number;
+    isActive: boolean;
+  }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -298,6 +318,8 @@ export interface Invoice {
   amount: number;
   currency: string;
   status: string;
+  paymentStatus: 'unpaid' | 'hold_info_required' | 'hold_normal' | 'paid';
+  paymentStatusLabel: string;
   isActive: boolean;
   lines: InvoiceLine[];
   payments: Payment[];
@@ -324,9 +346,22 @@ export interface InvoiceSummary {
   amount: number;
   currency: string;
   status: string;
+  paymentStatus: 'unpaid' | 'hold_info_required' | 'hold_normal' | 'paid';
+  paymentStatusLabel: string;
   paidAmount: number;
   unpaidAmount: number;
   orderNos: string[];
+}
+
+export interface InvoiceAmountHistory {
+  id: string;
+  invoiceId: string;
+  previousAmount: number;
+  newAmount: number;
+  currency: string;
+  note: string | null;
+  changedAt: string;
+  changedBy: string | null;
 }
 
 export interface OrderStatusNote {
@@ -392,7 +427,72 @@ export interface Doctor {
 }
 export type CustomerAliasKind='ja'|'en'|'kana'|'variant'|'transfer';
 export interface CustomerNameAlias {id:string;customerId:string;alias:string;aliasNormalized:string;aliasKind:CustomerAliasKind;isActive:boolean;}
-export interface CustomerProfile { customer:Customer; doctors:Doctor[]; images:ProfileImage[]; addresses:CustomerAddress[]; aliases:CustomerNameAlias[]; }
+
+export interface CustomerInformationHistory {
+  id: string;
+  customerId: string;
+  clinicName: string;
+  postalCode: string;
+  address: string;
+  tel: string | null;
+  validFrom: string;
+  validTo: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DoctorInformationHistory {
+  id: string;
+  doctorId: string;
+  displayName: string;
+  address: string | null;
+  tel: string | null;
+  validFrom: string;
+  validTo: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerProfile {
+  customer:Customer;
+  doctors:Doctor[];
+  images:ProfileImage[];
+  addresses:CustomerAddress[];
+  aliases:CustomerNameAlias[];
+  informationHistories?: CustomerInformationHistory[];
+  currentInformation?: {
+    clinicName: string;
+    postalCode: string;
+    address: string;
+    tel: string | null;
+  } | null;
+}
+
+export interface OrderProduct {
+  productId: string;
+  productCode: string;
+  productName: string;
+  modelNo: string;
+  specNote: string | null;
+  unit: string;
+  packQty: number;
+  unitPrice: number | null;
+  listUnitPrice: number | null;
+  discountRate: number | null;
+  priceSource: 'customer_price' | 'discount_rate' | 'standard' | null;
+  selectable: boolean;
+}
+
+export interface OrderProductSearchResponse {
+  items: OrderProduct[];
+  total: number;
+  limit: number;
+  offset: number;
+  customerId: string;
+  date: string;
+}
 
 export interface CustomerAddress {
   id: string;

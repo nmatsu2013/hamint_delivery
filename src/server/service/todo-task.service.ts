@@ -41,6 +41,12 @@ export class TodoTaskService {
         ? await repos.salesOrders.findById(input.salesOrderId)
         : null;
       if (input.salesOrderId && !order) throw new NotFoundError('受注', input.salesOrderId);
+      const customerId = order?.customerId ?? input.customerId;
+      const customer = customerId ? await repos.customers.findById(customerId) : null;
+      if (input.customerId && !customer) throw new NotFoundError('顧客', input.customerId);
+      if (order && input.customerId && order.customerId !== input.customerId) {
+        throw new ValidationError('選択した受注は指定した顧客に紐づいていません');
+      }
       const id = randomUUID();
       return repos.todoTasks.create({
         id,
@@ -55,8 +61,8 @@ export class TodoTaskService {
         purchaseOrderId: null,
         importApplicationId: null,
         shipmentId: null,
-        customerId: order?.customerId ?? null,
-        customerName: order?.customerName ?? null,
+        customerId: customerId ?? null,
+        customerName: order?.customerName ?? customer?.clinicName ?? null,
         orderNo: order?.orderNo ?? null,
         productSummary: order
           ? order.lines.map((line) => `${line.productName ?? line.productCode ?? '製品'} ×${line.quantity}`).join('、')

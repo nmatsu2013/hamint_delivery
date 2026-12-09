@@ -9,6 +9,7 @@ import type {
   PurchaseOrderEntity,
   PurchaseOrderLineEntity,
   UpdatePurchaseOrderManagementInput,
+  UpdatePurchaseOrderInput,
 } from '../domain/entities/purchase-order.entity.js';
 import { SALES_ORDER_LINE_STATUS, PURCHASE_ORDER_STATUS, PAYMENT_STATUS } from '../domain/entities/status.js';
 import { normalizePurchaseOrderStatus } from '../domain/entities/status-mapper.js';
@@ -45,6 +46,35 @@ export class PurchaseOrderService {
 
   async findByPoNo(poNo: string): Promise<PurchaseOrderEntity> {
     return ensureFound(await this.uow.repos.purchaseOrders.findByPoNo(poNo), '発注', poNo);
+  }
+
+  async delete(id: string, actor: Actor): Promise<void> {
+    await this.uow.run(async (repos) => {
+      const purchaseOrder = ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
+      if (purchaseOrder.status !== PURCHASE_ORDER_STATUS.ORDERED) {
+        throw new BusinessRuleViolationError('輸入・入荷処理が進んでいる発注は削除できません');
+      }
+      if (await repos.purchaseOrders.hasActiveDownstream(id)) {
+        throw new BusinessRuleViolationError('輸入・配送・入荷データが登録されている発注は削除できません');
+      }
+
+      const salesOrderLineIds = purchaseOrder.lines
+        .map((line) => line.salesOrderLineId)
+        .filter((lineId): lineId is string => Boolean(lineId));
+      const salesOrderLines = await repos.salesOrders.findLinesByIds(salesOrderLineIds);
+      if (salesOrderLines.some((line) => line.lineStatus !== SALES_ORDER_LINE_STATUS.ORDERED)) {
+        throw new BusinessRuleViolationError('後続処理が進んでいる発注明細は削除できません');
+      }
+      const salesOrderIds = await repos.salesOrders.findOrderIdsByLineIds(salesOrderLineIds);
+
+      await repos.purchaseOrders.delete(id, actor.id);
+      for (const line of salesOrderLines) {
+        await repos.salesOrders.updateLineStatus(line.id, SALES_ORDER_LINE_STATUS.RECEIVED, actor.id);
+      }
+      for (const salesOrderId of new Set(salesOrderIds)) {
+        await syncSalesOrderStatus(repos, salesOrderId, actor.id);
+      }
+    }, actor);
   }
 
   /** UC-03: 受注明細から仕入先ごとに発注を作成・確定する。 */
@@ -212,6 +242,41 @@ export class PurchaseOrderService {
         },
         actor.id,
       );
+      return ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
+    }, actor);
+  }
+
+  async update(id: string, input: UpdatePurchaseOrderInput, actor: Actor): Promise<PurchaseOrderEntity> {
+    if (!isValidDateString(input.orderedDate)) throw new ValidationError('発注日の形式が不正です');
+    ensureOptionalDate(input.promisedDate, '納品回答日');
+    ensureOptionalDate(input.payoneerSubmittedDate, 'Payoneer提出日');
+    const status = normalizePurchaseOrderStatus(input.status);
+    if (!/^[A-Z]{3}$/.test(input.currency)) throw new ValidationError('通貨の形式が不正です');
+    return this.uow.run(async (repos) => {
+      const current = ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
+      if (!await repos.purchaseOrders.supplierExists(input.supplierId)) {
+        throw new ValidationError('指定した仕入先が存在しません');
+      }
+      const currentLineIds = new Set(current.lines.map((line) => line.id));
+      const inputLineIds = new Set(input.lines.map((line) => line.id));
+      if (input.lines.length !== current.lines.length || inputLineIds.size !== input.lines.length ||
+          input.lines.some((line) => !currentLineIds.has(line.id))) {
+        throw new ValidationError('発注明細の構成は変更できません');
+      }
+      if (input.lines.some((line) => !Number.isInteger(line.quantity) || line.quantity <= 0)) {
+        throw new ValidationError('数量は1以上の整数で入力してください');
+      }
+      if (input.lines.some((line) => !Number.isFinite(line.unitCost) || line.unitCost < 0)) {
+        throw new ValidationError('仕入単価は0以上で入力してください');
+      }
+      const boxStatus = await normalizeOptionValue(repos, 'presence', input.boxStatus, '箱');
+      const packingListStatus = await normalizeOptionValue(repos, 'presence', input.packingListStatus, 'PL');
+      await repos.purchaseOrders.updateEditable(id, {
+        ...input,
+        status,
+        boxStatus: boxStatus ?? null,
+        packingListStatus: packingListStatus ?? null,
+      }, actor.id);
       return ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
     }, actor);
   }

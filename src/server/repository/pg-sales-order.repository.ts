@@ -112,6 +112,8 @@ export interface LineRow {
   supplier_id: string;
   quantity: number;
   unit_price: string;
+  supplier_unit_cost?: string | null;
+  supplier_currency?: string | null;
   list_unit_price?: string | null;
   discount_rate?: string | null;
   price_source?: 'customer_price'|'discount_rate'|'standard'|'manual'|null;
@@ -137,6 +139,8 @@ function mapLine(row: LineRow): SalesOrderLineEntity {
     supplierId: row.supplier_id,
     quantity: row.quantity,
     unitPrice: toNumber(row.unit_price),
+    supplierUnitCost: row.supplier_unit_cost == null ? null : toNumber(row.supplier_unit_cost),
+    supplierCurrency: row.supplier_currency ?? null,
     listUnitPrice: row.list_unit_price == null ? null : toNumber(row.list_unit_price),
     discountRate: row.discount_rate == null ? null : toNumber(row.discount_rate),
     priceSource: row.price_source ?? null,
@@ -153,9 +157,18 @@ function mapLine(row: LineRow): SalesOrderLineEntity {
 
 const LINE_SELECT = `
   select sol.*, p.product_code, p.product_name, p.model_no, p.spec_note, p.supplier_id,
+         supplier_price.unit_cost as supplier_unit_cost,
+         supplier_price.currency as supplier_currency,
          coalesce(sl.shipped_quantity, 0) as shipped_quantity
   from sales_order_lines sol
   join products p on p.id = sol.product_id
+  left join lateral (
+    select sp.unit_cost, sp.currency
+    from supplier_prices sp
+    where sp.product_id = sol.product_id and sp.is_active
+      and sp.valid_from <= current_date and sp.valid_to >= current_date
+    order by sp.valid_from desc limit 1
+  ) supplier_price on true
   left join (
     select sales_order_line_id, sum(quantity) as shipped_quantity
     from shipment_lines where is_active group by sales_order_line_id
@@ -222,6 +235,23 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
     if (params.customer) {
       values.push(`%${params.customer}%`);
       conditions.push(`c.clinic_name ilike $${values.length}`);
+    }
+    if (params.customerId) {
+      values.push(params.customerId);
+      conditions.push(`so.customer_id = $${values.length}`);
+    }
+    if (params.productId) {
+      values.push(params.productId);
+      conditions.push(`exists (
+        select 1 from sales_order_lines sol_product
+        where sol_product.sales_order_id = so.id
+          and sol_product.product_id = $${values.length}
+          and sol_product.is_active
+      )`);
+    }
+    if (params.requestedDate) {
+      values.push(params.requestedDate);
+      conditions.push(`so.requested_date = $${values.length}`);
     }
     if (params.status) {
       values.push(params.status);

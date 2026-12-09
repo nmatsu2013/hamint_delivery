@@ -100,6 +100,18 @@ export class PgMasterTableRepository implements IMasterTableRepository {
       conditions.push(`${quoteIdentifier('is_active')} = $${params.length}`);
     }
 
+    // 外部キー（customer_id）での絞り込みは、定義に列と外部キーがある場合だけ許可する。
+    if (
+      query.customerId &&
+      definition.columns.some((column) => column.name === 'customer_id') &&
+      definition.foreignKeys.some(
+        (foreignKey) => foreignKey.column === 'customer_id' && foreignKey.target === 'customers',
+      )
+    ) {
+      params.push(query.customerId);
+      conditions.push(`${quoteIdentifier('customer_id')} = $${params.length}::uuid`);
+    }
+
     const where = conditions.length > 0 ? `where ${conditions.join(' and ')}` : '';
     const table = quoteIdentifier(definition.name);
     const countResult = await this.db.query<{ total: string }>(

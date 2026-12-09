@@ -1,9 +1,14 @@
 import type {
   CustomerAddressEntity,
+  CustomerAddressInput,
   CustomerEntity,
+  CustomerInformationHistoryEntity,
+  CustomerInformationValues,
   CustomerNameAliasEntity,
   CustomerSearchResult,
   DoctorEntity,
+  DoctorInformationHistoryEntity,
+  DoctorInformationValues,
   ProfileImageEntity,
   ProfileImageType,
 } from '../domain/entities/customer.entity.js';
@@ -39,6 +44,38 @@ interface CustomerRow {
   transfer_name: string | null;
   billing_cycle: string;
   is_active: boolean;
+  /** 履歴テーブルから解決した現在値（存在しなければ互換列を使う） */
+  history_clinic_name?: string | null;
+  history_postal_code?: string | null;
+  history_address?: string | null;
+  history_tel?: string | null;
+}
+
+interface CustomerHistoryRow {
+  id: string;
+  customer_id: string;
+  clinic_name: string;
+  postal_code: string;
+  address: string;
+  tel: string | null;
+  valid_from: string;
+  valid_to: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+interface DoctorHistoryRow {
+  id: string;
+  doctor_id: string;
+  display_name: string;
+  address: string | null;
+  tel: string | null;
+  valid_from: string;
+  valid_to: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 }
 
 interface AddressRow {
@@ -72,11 +109,11 @@ function mapCustomer(row: CustomerRow): CustomerEntity {
   return {
     id: row.id,
     customerCode: row.customer_code,
-    clinicName: row.clinic_name,
+    clinicName: row.history_clinic_name ?? row.clinic_name,
     clinicNameKana: row.clinic_name_kana,
-    postalCode: row.postal_code,
-    address: row.address,
-    tel: row.tel,
+    postalCode: row.history_postal_code ?? row.postal_code,
+    address: row.history_address ?? row.address,
+    tel: row.history_tel ?? row.tel,
     fax: row.fax,
     email: row.email,
     closingDay: row.closing_day,
@@ -130,19 +167,73 @@ function mapDoctor(row: DoctorRow, images: ProfileImageEntity[] = []): DoctorEnt
   };
 }
 
+function mapCustomerHistory(row: CustomerHistoryRow): CustomerInformationHistoryEntity {
+  return {
+    id: row.id,
+    customerId: row.customer_id,
+    clinicName: row.clinic_name,
+    postalCode: row.postal_code,
+    address: row.address,
+    tel: row.tel,
+    validFrom: row.valid_from,
+    validTo: row.valid_to,
+    isActive: row.is_active,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapDoctorHistory(row: DoctorHistoryRow): DoctorInformationHistoryEntity {
+  return {
+    id: row.id,
+    doctorId: row.doctor_id,
+    displayName: row.display_name,
+    address: row.address,
+    tel: row.tel,
+    validFrom: row.valid_from,
+    validTo: row.valid_to,
+    isActive: row.is_active,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+/** 対象日（日本時間の当日）に有効な顧客情報を互換列へ重ねる。 */
+const CUSTOMER_HISTORY_LATERAL = `
+  left join lateral (
+    select h.clinic_name, h.postal_code, h.address, h.tel
+    from customer_information_histories h
+    where h.customer_id = c.id and h.is_active
+      and h.valid_from <= (now() at time zone 'Asia/Tokyo')::date
+      and (h.valid_to is null or h.valid_to >= (now() at time zone 'Asia/Tokyo')::date)
+    order by h.valid_from desc
+    limit 1
+  ) hi on true
+`;
+const CUSTOMER_HISTORY_SELECT = `
+  hi.clinic_name as history_clinic_name, hi.postal_code as history_postal_code,
+  hi.address as history_address, hi.tel as history_tel
+`;
+
 export class PgCustomerRepository implements ICustomerRepository {
   constructor(private readonly db: Queryable) {}
 
   async list(): Promise<CustomerEntity[]> {
     const result = await this.db.query<CustomerRow>(
-      `select * from customers where is_active order by customer_code asc`,
+      `select c.*, ${CUSTOMER_HISTORY_SELECT}
+       from customers c
+       ${CUSTOMER_HISTORY_LATERAL}
+       where c.is_active order by c.customer_code asc`,
     );
     return result.rows.map(mapCustomer);
   }
 
   async findById(id: string): Promise<CustomerEntity | null> {
     const result = await this.db.query<CustomerRow>(
-      `select * from customers where id = $1 and is_active`,
+      `select c.*, ${CUSTOMER_HISTORY_SELECT}
+       from customers c
+       ${CUSTOMER_HISTORY_LATERAL}
+       where c.id = $1 and c.is_active`,
       [id],
     );
     const row = result.rows[0];
@@ -179,8 +270,9 @@ export class PgCustomerRepository implements ICustomerRepository {
 
   async search(normalized: string, limit: number): Promise<CustomerSearchResult[]> {
     const result = await this.db.query<CustomerRow & { matched_alias:string|null; matched_alias_kind:'ja'|'en'|'kana'|'variant'|'transfer'|null }>(
-      `select c.*, a.alias as matched_alias, a.alias_kind as matched_alias_kind
+      `select c.*, a.alias as matched_alias, a.alias_kind as matched_alias_kind, ${CUSTOMER_HISTORY_SELECT}
        from customers c
+       ${CUSTOMER_HISTORY_LATERAL}
        left join lateral (select alias,alias_kind from customer_name_aliases
          where customer_id=c.id and is_active and alias_normalized like '%' || $1 || '%'
          order by (alias_normalized like $1 || '%') desc, alias limit 1) a on true
@@ -243,6 +335,243 @@ export class PgCustomerRepository implements ICustomerRepository {
       [doctor.id,doctor.customerId,doctor.displayName,doctor.displayNameKana,doctor.department,doctor.email,doctor.tel,
        doctor.birthDate,doctor.gender,doctor.address,doctor.profile,doctor.affiliations,doctor.qualifications,doctor.specialty,
        doctor.treatmentStyle,doctor.message,doctor.employeeIdentifier,doctor.employeeNumber,doctor.status,actorId??null],
+    );
+  }
+
+  async updateDoctor(id: string, input: Partial<DoctorEntity>, actorId?: string): Promise<void> {
+    const columns: Record<string, string> = {
+      displayName: 'display_name', displayNameKana: 'display_name_kana', department: 'department',
+      email: 'email', tel: 'tel', birthDate: 'birth_date', gender: 'gender', address: 'address',
+      profile: 'profile', affiliations: 'affiliations', qualifications: 'qualifications',
+      specialty: 'specialty', treatmentStyle: 'treatment_style', message: 'message',
+      employeeIdentifier: 'employee_identifier', employeeNumber: 'employee_number',
+      status: 'status', isActive: 'is_active',
+    };
+    const entries = Object.entries(input).filter(([key, value]) => columns[key] !== undefined && value !== undefined);
+    if (entries.length === 0) return;
+    const params: unknown[] = entries.map(([, value]) => value);
+    const assignments = entries.map(([key], index) => `${columns[key]} = $${index + 1}`);
+    params.push(actorId ?? null);
+    assignments.push(`updated_by = $${params.length}`);
+    params.push(id);
+    await this.db.query(`update doctors set ${assignments.join(', ')} where id = $${params.length}`, params);
+  }
+
+  async createWithHistoryAndAddress(
+    customer: CustomerEntity,
+    history: CustomerInformationHistoryEntity,
+    address: CustomerAddressEntity,
+    actorId?: string,
+  ): Promise<void> {
+    await this.db.query(
+      `insert into customers (id,customer_code,clinic_name,clinic_name_kana,postal_code,address,tel,fax,email,
+         closing_day,payment_terms,license_info,note,customer_symbol,region,transfer_name,billing_cycle,created_by,updated_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18)`,
+      [customer.id, customer.customerCode, customer.clinicName, customer.clinicNameKana, customer.postalCode,
+       customer.address, customer.tel, customer.fax, customer.email, customer.closingDay, customer.paymentTerms,
+       customer.licenseInfo, customer.note, customer.customerSymbol, customer.region, customer.transferName,
+       customer.billingCycle, actorId ?? null],
+    );
+    await this.createInformationHistory(history, actorId);
+    await this.createAddress(address, actorId);
+  }
+
+  async updateFields(id: string, values: Record<string, unknown>, actorId?: string): Promise<void> {
+    const allowed = new Set(['customer_code','clinic_name','clinic_name_kana','postal_code','address','tel','fax',
+      'email','closing_day','payment_terms','license_info','note','customer_symbol','region','transfer_name',
+      'billing_cycle','is_active']);
+    const entries = Object.entries(values).filter(([key, value]) => allowed.has(key) && value !== undefined);
+    if (entries.length === 0) return;
+    const params: unknown[] = entries.map(([, value]) => value);
+    const assignments = entries.map(([key], index) => `${key} = $${index + 1}`);
+    params.push(actorId ?? null);
+    assignments.push(`updated_by = $${params.length}`);
+    params.push(id);
+    await this.db.query(`update customers set ${assignments.join(', ')} where id = $${params.length}`, params);
+  }
+
+  async createAddress(address: CustomerAddressEntity, actorId?: string): Promise<void> {
+    await this.db.query(
+      `insert into customer_addresses
+         (id,customer_id,ship_to_name,postal_code,address,recipient,tel,delivery_note,is_default,is_active,created_by,updated_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11)`,
+      [address.id, address.customerId, address.shipToName, address.postalCode, address.address,
+       address.recipient, address.tel, address.deliveryNote, address.isDefault, address.isActive, actorId ?? null],
+    );
+  }
+
+  async updateAddress(id: string, input: CustomerAddressInput, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update customer_addresses set ship_to_name=$2,postal_code=$3,address=$4,recipient=$5,tel=$6,
+         delivery_note=$7,is_default=$8,updated_by=$9 where id=$1 and is_active`,
+      [id, input.shipToName, input.postalCode, input.address, input.recipient, input.tel,
+       input.deliveryNote, input.isDefault ?? false, actorId ?? null],
+    );
+  }
+
+  async deactivateAddress(id: string, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update customer_addresses set is_active=false,is_default=false,updated_by=$2 where id=$1`,
+      [id, actorId ?? null],
+    );
+  }
+
+  async clearDefaultAddresses(customerId: string, exceptId: string | null, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update customer_addresses set is_default=false,updated_by=$3
+       where customer_id=$1 and is_active and is_default and ($2::uuid is null or id <> $2::uuid)`,
+      [customerId, exceptId, actorId ?? null],
+    );
+  }
+
+  async countActiveHistories(customerId: string): Promise<number> {
+    const result = await this.db.query<{ total: string }>(
+      `select count(*) as total from customer_information_histories where customer_id=$1 and is_active`,
+      [customerId],
+    );
+    return Number(result.rows[0]?.total ?? 0);
+  }
+
+  async resolveCurrentInformation(customerId: string, targetDate: string): Promise<CustomerInformationValues | null> {
+    const result = await this.db.query<CustomerHistoryRow>(
+      `select * from customer_information_histories
+       where customer_id=$1 and is_active and valid_from <= $2::date
+         and (valid_to is null or valid_to >= $2::date)
+       order by valid_from desc limit 1`,
+      [customerId, targetDate],
+    );
+    const row = result.rows[0];
+    return row ? { clinicName: row.clinic_name, postalCode: row.postal_code, address: row.address, tel: row.tel } : null;
+  }
+
+  async listInformationHistories(
+    customerId: string,
+    includeInactive: boolean,
+    lock = false,
+  ): Promise<CustomerInformationHistoryEntity[]> {
+    const result = await this.db.query<CustomerHistoryRow>(
+      `select * from customer_information_histories where customer_id=$1
+       ${includeInactive ? '' : 'and is_active'} order by valid_from desc, created_at desc
+       ${lock ? 'for update' : ''}`,
+      [customerId],
+    );
+    return result.rows.map(mapCustomerHistory);
+  }
+
+  async findInformationHistory(id: string): Promise<CustomerInformationHistoryEntity | null> {
+    const result = await this.db.query<CustomerHistoryRow>(
+      `select * from customer_information_histories where id=$1`,
+      [id],
+    );
+    return result.rows[0] ? mapCustomerHistory(result.rows[0]) : null;
+  }
+
+  async createInformationHistory(history: CustomerInformationHistoryEntity, actorId?: string): Promise<void> {
+    await this.db.query(
+      `insert into customer_information_histories
+         (id,customer_id,clinic_name,postal_code,address,tel,valid_from,valid_to,is_active,created_by,updated_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$10)`,
+      [history.id, history.customerId, history.clinicName, history.postalCode, history.address, history.tel,
+       history.validFrom, history.validTo, history.isActive, actorId ?? null],
+    );
+  }
+
+  async updateInformationHistory(
+    id: string,
+    values: Partial<CustomerInformationValues> & { validFrom: string; validTo: string | null; isActive?: boolean },
+    actorId?: string,
+  ): Promise<void> {
+    await this.db.query(
+      `update customer_information_histories set
+         clinic_name=coalesce($2,clinic_name), postal_code=coalesce($3,postal_code),
+         address=coalesce($4,address), tel=$5, valid_from=$6, valid_to=$7,
+         is_active=coalesce($8,is_active), updated_by=$9
+       where id=$1`,
+      [id, values.clinicName ?? null, values.postalCode ?? null, values.address ?? null,
+       values.tel === undefined ? null : values.tel, values.validFrom, values.validTo,
+       values.isActive ?? null, actorId ?? null],
+    );
+  }
+
+  async deactivateInformationHistory(id: string, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update customer_information_histories set is_active=false,updated_by=$2 where id=$1`,
+      [id, actorId ?? null],
+    );
+  }
+
+  async countActiveDoctorHistories(doctorId: string): Promise<number> {
+    const result = await this.db.query<{ total: string }>(
+      `select count(*) as total from doctor_information_histories where doctor_id=$1 and is_active`,
+      [doctorId],
+    );
+    return Number(result.rows[0]?.total ?? 0);
+  }
+
+  async resolveCurrentDoctorInformation(doctorId: string, targetDate: string): Promise<DoctorInformationValues | null> {
+    const result = await this.db.query<DoctorHistoryRow>(
+      `select * from doctor_information_histories
+       where doctor_id=$1 and is_active and valid_from <= $2::date
+         and (valid_to is null or valid_to >= $2::date)
+       order by valid_from desc limit 1`,
+      [doctorId, targetDate],
+    );
+    const row = result.rows[0];
+    return row ? { displayName: row.display_name, address: row.address, tel: row.tel } : null;
+  }
+
+  async listDoctorInformationHistories(
+    doctorId: string,
+    includeInactive: boolean,
+    lock = false,
+  ): Promise<DoctorInformationHistoryEntity[]> {
+    const result = await this.db.query<DoctorHistoryRow>(
+      `select * from doctor_information_histories where doctor_id=$1
+       ${includeInactive ? '' : 'and is_active'} order by valid_from desc, created_at desc
+       ${lock ? 'for update' : ''}`,
+      [doctorId],
+    );
+    return result.rows.map(mapDoctorHistory);
+  }
+
+  async findDoctorInformationHistory(id: string): Promise<DoctorInformationHistoryEntity | null> {
+    const result = await this.db.query<DoctorHistoryRow>(
+      `select * from doctor_information_histories where id=$1`,
+      [id],
+    );
+    return result.rows[0] ? mapDoctorHistory(result.rows[0]) : null;
+  }
+
+  async createDoctorInformationHistory(history: DoctorInformationHistoryEntity, actorId?: string): Promise<void> {
+    await this.db.query(
+      `insert into doctor_information_histories
+         (id,doctor_id,display_name,address,tel,valid_from,valid_to,is_active,created_by,updated_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`,
+      [history.id, history.doctorId, history.displayName, history.address, history.tel,
+       history.validFrom, history.validTo, history.isActive, actorId ?? null],
+    );
+  }
+
+  async updateDoctorInformationHistory(
+    id: string,
+    values: Partial<DoctorInformationValues> & { validFrom: string; validTo: string | null; isActive?: boolean },
+    actorId?: string,
+  ): Promise<void> {
+    await this.db.query(
+      `update doctor_information_histories set
+         display_name=coalesce($2,display_name), address=$3, tel=$4, valid_from=$5, valid_to=$6,
+         is_active=coalesce($7,is_active), updated_by=$8
+       where id=$1`,
+      [id, values.displayName ?? null, values.address === undefined ? null : values.address,
+       values.tel === undefined ? null : values.tel, values.validFrom, values.validTo,
+       values.isActive ?? null, actorId ?? null],
+    );
+  }
+
+  async deactivateDoctorInformationHistory(id: string, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update doctor_information_histories set is_active=false,updated_by=$2 where id=$1`,
+      [id, actorId ?? null],
     );
   }
 

@@ -50,6 +50,9 @@ export interface CreateSalesOrderResult {
 
 export interface SalesOrderListQuery {
   customer?: string;
+  customerId?: string;
+  productId?: string;
+  requestedDate?: string;
   status?: string;
   orderDateFrom?: string;
   orderDateTo?: string;
@@ -103,6 +106,9 @@ export class SalesOrderService {
     const status = query.status ? normalizeSalesOrderStatus(query.status) : undefined;
     const result = await this.uow.repos.salesOrders.list({
       customer: query.customer?.trim() || undefined,
+      customerId: query.customerId,
+      productId: query.productId,
+      requestedDate: query.requestedDate,
       status,
       orderDateFrom: query.orderDateFrom,
       orderDateTo: query.orderDateTo,
@@ -296,10 +302,11 @@ export class SalesOrderService {
         inputLine.productId,
         today,
       );
+      // 単位は画面で未指定でも製品マスタの単位で補完する（画面だけに依存しない）。
       const orderUnit = await normalizeOptionValue(
         repos,
         'order_unit',
-        inputLine.orderUnit,
+        inputLine.orderUnit ?? product.unit,
         '単位',
       );
       const pieceQty =

@@ -35,5 +35,6 @@ export interface CreateTodoTaskInput {
   detail?: string;
   dueDate: string;
   dueTime?: string;
+  customerId?: string;
   salesOrderId?: string;
 }

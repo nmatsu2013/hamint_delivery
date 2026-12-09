@@ -2,8 +2,17 @@ import { Hono } from 'hono';
 import type { AppEnv } from './app-env.js';
 import type { Services } from '../service/services.js';
 import { parseJson, parseQuery, requireUuid } from './validation.js';
-import { PriceResolveQuerySchema, ProductSearchQuerySchema } from './dto/query.schemas.js';
-import { CreateCustomerAliasSchema, UpdateCustomerAliasSchema } from './dto/request.schemas.js';
+import { PriceResolveQuerySchema, ProductSearchQuerySchema, OrderProductSearchQuerySchema } from './dto/query.schemas.js';
+import {
+  CreateCustomerAliasSchema,
+  UpdateCustomerAliasSchema,
+  CreateCustomerSchema,
+  UpdateCustomerSchema,
+  CreateCustomerAddressSchema,
+  CustomerHistorySchema,
+  UpdateDoctorSchema,
+  DoctorHistorySchema,
+} from './dto/request.schemas.js';
 import { requireRole } from './middleware/require-role.js';
 import { z } from 'zod';
 
@@ -16,6 +25,7 @@ const CreateDoctorSchema = z.object({
   profile:NullableText, affiliations:NullableText, qualifications:NullableText, specialty:NullableText,
   treatmentStyle:NullableText, message:NullableText, employeeIdentifier:NullableText, employeeNumber:NullableText,
   status:z.string().trim().min(1).max(30).default('稼働中'),
+  effectiveFrom:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
 const ImageSchema = z.object({
   title:z.string().trim().min(1).max(100), fileName:z.string().trim().min(1).max(255),
@@ -37,6 +47,54 @@ export function createMasterDataRoutes(services: Services): Hono<AppEnv> {
     });
   });
   routes.get('/customers/:id/aliases',async(c)=>{const id=requireUuid(c.req.param('id'),'顧客');return c.json({items:await services.masterData.listAliases(id)});});
+  routes.post('/customers',requireRole('admin','office'),async(c)=>{
+    const body=await parseJson(c,CreateCustomerSchema);
+    return c.json(await services.masterData.createCustomer(body,c.get('actor')),201);
+  });
+  routes.patch('/customers/:id',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'顧客');
+    const body=await parseJson(c,UpdateCustomerSchema);
+    return c.json(await services.masterData.updateCustomer(id,body,c.get('actor')));
+  });
+  routes.post('/customers/:id/addresses',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'顧客');
+    const body=await parseJson(c,CreateCustomerAddressSchema);
+    return c.json(await services.masterData.addCustomerAddress(id,body,c.get('actor')),201);
+  });
+  routes.patch('/customers/:id/addresses/:addressId',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'顧客');
+    const addressId=requireUuid(c.req.param('addressId'),'配送先');
+    const body=await parseJson(c,CreateCustomerAddressSchema);
+    return c.json(await services.masterData.updateCustomerAddress(id,addressId,body,c.get('actor')));
+  });
+  routes.delete('/customers/:id/addresses/:addressId',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'顧客');
+    const addressId=requireUuid(c.req.param('addressId'),'配送先');
+    await services.masterData.deleteCustomerAddress(id,addressId,c.get('actor'));
+    return c.body(null,204);
+  });
+  routes.get('/customers/:id/information-histories',async(c)=>{
+    const id=requireUuid(c.req.param('id'),'顧客');
+    const includeInactive=c.req.query('includeInactive')==='true';
+    return c.json({items:await services.masterData.listCustomerInformationHistories(id,includeInactive)});
+  });
+  routes.post('/customers/:id/information-histories',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'顧客');
+    const body=await parseJson(c,CustomerHistorySchema);
+    return c.json(await services.masterData.createCustomerInformationHistory(id,body,c.get('actor')),201);
+  });
+  routes.patch('/customers/:id/information-histories/:historyId',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'顧客');
+    const historyId=requireUuid(c.req.param('historyId'),'履歴');
+    const body=await parseJson(c,CustomerHistorySchema);
+    return c.json(await services.masterData.updateCustomerInformationHistory(id,historyId,body,c.get('actor')));
+  });
+  routes.delete('/customers/:id/information-histories/:historyId',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'顧客');
+    const historyId=requireUuid(c.req.param('historyId'),'履歴');
+    await services.masterData.deleteCustomerInformationHistory(id,historyId,c.get('actor'));
+    return c.body(null,204);
+  });
   routes.post('/customers/:id/aliases',requireRole('admin','office'),async(c)=>{const id=requireUuid(c.req.param('id'),'顧客');const body=await parseJson(c,CreateCustomerAliasSchema);return c.json(await services.masterData.createAlias(id,body,c.get('actor')),201);});
   routes.patch('/customers/:id/aliases/:aliasId',requireRole('admin','office'),async(c)=>{const id=requireUuid(c.req.param('id'),'顧客');const aliasId=requireUuid(c.req.param('aliasId'),'名称パターン');const body=await parseJson(c,UpdateCustomerAliasSchema);return c.json(await services.masterData.updateAlias(id,aliasId,body,c.get('actor')));});
 
@@ -61,6 +119,33 @@ export function createMasterDataRoutes(services: Services): Hono<AppEnv> {
   routes.get('/doctors/:id',async(c)=>{
     const id=requireUuid(c.req.param('id'),'医師'); return c.json(await services.masterData.getDoctor(id));
   });
+  routes.patch('/doctors/:id',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'医師');
+    const body=await parseJson(c,UpdateDoctorSchema);
+    return c.json(await services.masterData.updateDoctor(id,body,c.get('actor')));
+  });
+  routes.get('/doctors/:id/information-histories',async(c)=>{
+    const id=requireUuid(c.req.param('id'),'医師');
+    const includeInactive=c.req.query('includeInactive')==='true';
+    return c.json({items:await services.masterData.listDoctorInformationHistories(id,includeInactive)});
+  });
+  routes.post('/doctors/:id/information-histories',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'医師');
+    const body=await parseJson(c,DoctorHistorySchema);
+    return c.json(await services.masterData.createDoctorInformationHistory(id,body,c.get('actor')),201);
+  });
+  routes.patch('/doctors/:id/information-histories/:historyId',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'医師');
+    const historyId=requireUuid(c.req.param('historyId'),'履歴');
+    const body=await parseJson(c,DoctorHistorySchema);
+    return c.json(await services.masterData.updateDoctorInformationHistory(id,historyId,body,c.get('actor')));
+  });
+  routes.delete('/doctors/:id/information-histories/:historyId',requireRole('admin','office'),async(c)=>{
+    const id=requireUuid(c.req.param('id'),'医師');
+    const historyId=requireUuid(c.req.param('historyId'),'履歴');
+    await services.masterData.deleteDoctorInformationHistory(id,historyId,c.get('actor'));
+    return c.body(null,204);
+  });
   routes.post('/doctors/:id/images',requireRole('admin','office'),async(c)=>{
     const id=requireUuid(c.req.param('id'),'医師'); const body=await parseJson(c,DoctorImageSchema);
     return c.json(await services.masterData.addDoctorImage(id,body,c.get('actor')),201);
@@ -74,6 +159,11 @@ export function createMasterDataRoutes(services: Services): Hono<AppEnv> {
     return c.json({
       items: await services.masterData.searchProducts(query.search, query.limit ?? 20),
     });
+  });
+
+  routes.get('/order-products', async (c) => {
+    const query = parseQuery(c, OrderProductSearchQuerySchema);
+    return c.json(await services.masterData.searchOrderProducts(query));
   });
 
   routes.get('/prices/resolve', async (c) => {

@@ -11,6 +11,7 @@ const CreateTodoSchema = z.object({
   detail: z.string().trim().max(2000).optional(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  customerId: z.string().uuid().optional(),
   salesOrderId: z.string().uuid().optional(),
 });
 

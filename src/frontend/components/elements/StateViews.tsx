@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../lib/apiClient';
 
 export function LoadingState({ label = '読み込み中です…' }: { label?: string }) {
@@ -10,8 +10,7 @@ export function EmptyState({ label = 'データがありません' }: { label?: 
 }
 
 export function ErrorAlert({ error }: { error: unknown }) {
-  const message = errorMessage(error);
-  return <div className="alert alert-error">{message}</div>;
+  return <ErrorToast error={error} />;
 }
 
 function errorMessage(error: unknown): string {
@@ -23,19 +22,31 @@ function errorMessage(error: unknown): string {
     }
   } else if (error instanceof Error) {
     message = error.message;
+  } else if (typeof error === 'string' && error.trim()) {
+    message = error;
   }
   return message;
 }
 
 export function ErrorToast({ error, onDismiss }: { error: unknown; onDismiss?: () => void }) {
   const message = errorMessage(error);
+  const [visible, setVisible] = useState(true);
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
   useEffect(() => {
-    const timer = window.setTimeout(() => dismissRef.current?.(), 5000);
+    setVisible(true);
+    const timer = window.setTimeout(() => {
+      setVisible(false);
+      dismissRef.current?.();
+    }, 5000);
     return () => window.clearTimeout(timer);
-  }, [message]);
-  return <div className="app-error-toast" role="alert" aria-live="assertive"><span className="app-error-toast-icon" aria-hidden="true">!</span><span>{message}</span><button type="button" onClick={() => dismissRef.current?.()} aria-label="エラー通知を閉じる">×</button></div>;
+  }, [error, message]);
+  if (!visible) return null;
+  const dismiss = () => {
+    setVisible(false);
+    dismissRef.current?.();
+  };
+  return <div className="app-error-toast" role="alert" aria-live="assertive"><span className="app-error-toast-icon" aria-hidden="true">!</span><span>{message}</span><button type="button" onClick={dismiss} aria-label="エラー通知を閉じる">×</button></div>;
 }
 
 export function SuccessAlert({ message, onDismiss }: { message: string; onDismiss?: () => void }) {

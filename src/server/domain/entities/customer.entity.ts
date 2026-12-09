@@ -56,6 +56,56 @@ export interface ProfileImageEntity {
   createdAt: string;
 }
 
+export interface CustomerInformationHistoryEntity {
+  id: string;
+  customerId: string;
+  clinicName: string;
+  postalCode: string;
+  address: string;
+  tel: string | null;
+  validFrom: string;
+  validTo: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CustomerInformationValues {
+  clinicName: string;
+  postalCode: string;
+  address: string;
+  tel: string | null;
+}
+
+export interface DoctorInformationHistoryEntity {
+  id: string;
+  doctorId: string;
+  displayName: string;
+  address: string | null;
+  tel: string | null;
+  validFrom: string;
+  validTo: string | null;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DoctorInformationValues {
+  displayName: string;
+  address: string | null;
+  tel: string | null;
+}
+
+export interface CustomerAddressInput {
+  shipToName: string;
+  postalCode: string;
+  address: string;
+  recipient?: string | null;
+  tel: string;
+  deliveryNote?: string | null;
+  isDefault?: boolean;
+}
+
 export interface DoctorEntity {
   id: string;
   customerId: string;
