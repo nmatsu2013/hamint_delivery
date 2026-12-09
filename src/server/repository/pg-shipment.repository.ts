@@ -1,7 +1,9 @@
 import type {
+  DeliveryScheduleEntity,
   ShipmentEntity,
   ShipmentLineEntity,
   ShipmentSummaryEntity,
+  UpdateShipmentRecord,
 } from '../domain/entities/shipment.entity.js';
 import {
   normalizeShipmentDirection,
@@ -17,6 +19,26 @@ import type {
   ShipmentListParams,
 } from '../domain/repositories/shipment.repository.interface.js';
 import { toNumber, type Queryable } from './database.js';
+import { buildPartialUpdate } from './sql-support.js';
+
+const SHIPMENT_NO_PREFIX: Record<ShipmentDirection, string> = {
+  international: 'in',
+  domestic: 'sh',
+  direct: 'dr',
+};
+
+/** 部分更新で使う入力キー → 列名の対応表（キー名を SQL に直接埋め込まない）。 */
+const UPDATE_COLUMNS: Readonly<Record<keyof UpdateShipmentRecord, string>> = {
+  carrier: 'carrier',
+  blAwbNo: 'bl_awb_no',
+  trackingNo: 'tracking_no',
+  carrierBookedDate: 'carrier_booked_date',
+  etd: 'etd',
+  shippedDate: 'shipped_date',
+  scheduledDeliveryDate: 'scheduled_delivery_date',
+  note: 'note',
+  status: 'status',
+};
 
 interface ShipmentRow {
   id: string;
@@ -34,6 +56,9 @@ interface ShipmentRow {
   bl_awb_no: string | null;
   etd: string | null;
   eta: string | null;
+  carrier_booked_date: string | null;
+  scheduled_delivery_date: string | null;
+  note: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -111,6 +136,9 @@ export class PgShipmentRepository implements IShipmentRepository {
       blAwbNo: row.bl_awb_no,
       etd: row.etd,
       eta: row.eta,
+      carrierBookedDate: row.carrier_booked_date ?? null,
+      scheduledDeliveryDate: row.scheduled_delivery_date ?? null,
+      note: row.note ?? null,
       isActive: row.is_active,
       lines,
       createdAt: row.created_at,
@@ -132,8 +160,8 @@ export class PgShipmentRepository implements IShipmentRepository {
       `insert into shipments
         (id, shipment_no, direction, sales_order_id, ship_to_id, purchase_order_id,
          shipped_date, carrier, tracking_no, delivered_date, status, transport_mode,
-         bl_awb_no, etd, eta, is_active)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true)`,
+         bl_awb_no, etd, eta, carrier_booked_date, scheduled_delivery_date, note, is_active)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,true)`,
       [
         shipment.id,
         shipment.shipmentNo,
@@ -150,6 +178,9 @@ export class PgShipmentRepository implements IShipmentRepository {
         shipment.blAwbNo,
         shipment.etd,
         shipment.eta,
+        shipment.carrierBookedDate,
+        shipment.scheduledDeliveryDate,
+        shipment.note,
       ],
     );
     for (const line of lines) {
@@ -222,7 +253,18 @@ export class PgShipmentRepository implements IShipmentRepository {
   async findByPurchaseOrderId(purchaseOrderId: string): Promise<ShipmentEntity | null> {
     const result = await this.db.query<{ id: string }>(
       `select id from shipments
-       where purchase_order_id = $1 and direction = 'international' and is_active
+       where purchase_order_id = $1 and direction in ('international', 'direct') and is_active
+       order by created_at asc limit 1`,
+      [purchaseOrderId],
+    );
+    const id = result.rows[0]?.id;
+    return id ? this.findById(id) : null;
+  }
+
+  async findDirectByPurchaseOrderId(purchaseOrderId: string): Promise<ShipmentEntity | null> {
+    const result = await this.db.query<{ id: string }>(
+      `select id from shipments
+       where purchase_order_id = $1 and direction = 'direct' and is_active
        order by created_at asc limit 1`,
       [purchaseOrderId],
     );
@@ -243,7 +285,7 @@ export class PgShipmentRepository implements IShipmentRepository {
 
   async generateShipmentNo(direction: ShipmentDirection, date: Date): Promise<string> {
     const ymd = date.toISOString().slice(2, 10).replace(/-/g, '');
-    const prefix = `${direction === 'international' ? 'in' : 'sh'}${ymd}-`;
+    const prefix = `${SHIPMENT_NO_PREFIX[direction]}${ymd}-`;
     await this.db.query(`select pg_advisory_xact_lock(hashtext($1))`, [prefix]);
     const result = await this.db.query<{ next: string }>(
       `select coalesce(max(substring(shipment_no from '[0-9]+$')::int), 0) + 1 as next
@@ -316,6 +358,70 @@ export class PgShipmentRepository implements IShipmentRepository {
       `update shipments set delivered_date = $2, status = '納品済', updated_by = $3
        where id = $1`,
       [id, deliveredDate, actorId ?? null],
+    );
+  }
+
+  async listSchedules(
+    customerId: string,
+    dateFrom: string,
+    dateTo: string,
+  ): Promise<DeliveryScheduleEntity[]> {
+    const result = await this.db.query<{
+      id: string;
+      customer_id: string;
+      clinic_name: string;
+      product_id: string;
+      product_code: string;
+      product_name: string;
+      scheduled_date: string;
+      start_time: string;
+      end_time: string;
+      delivery_window: 'am' | 'pm';
+      status: DeliveryScheduleEntity['status'];
+      assignee_name: string | null;
+      quantity: number;
+      note: string | null;
+    }>(
+      `select ds.id, ds.customer_id, c.clinic_name, ds.product_id,
+              p.product_code, p.product_name, ds.scheduled_date,
+              to_char(ds.start_time, 'HH24:MI') as start_time,
+              to_char(ds.end_time, 'HH24:MI') as end_time,
+              ds.delivery_window, ds.status, ds.assignee_name, ds.quantity, ds.note
+       from delivery_schedules ds
+       join customers c on c.id = ds.customer_id and c.is_active
+       join products p on p.id = ds.product_id and p.is_active
+       where ds.customer_id = $1 and ds.scheduled_date between $2 and $3 and ds.is_active
+       order by p.product_code, ds.scheduled_date, ds.start_time`,
+      [customerId, dateFrom, dateTo],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      customerId: row.customer_id,
+      customerName: row.clinic_name,
+      productId: row.product_id,
+      productCode: row.product_code,
+      productName: row.product_name,
+      scheduledDate: row.scheduled_date,
+      startTime: row.start_time,
+      endTime: row.end_time,
+      deliveryWindow: row.delivery_window,
+      status: row.status,
+      assigneeName: row.assignee_name,
+      quantity: toNumber(row.quantity),
+      note: row.note,
+    }));
+  }
+
+  async update(id: string, input: UpdateShipmentRecord, actorId?: string): Promise<void> {
+    const { sets, values } = buildPartialUpdate(input, UPDATE_COLUMNS, 2);
+    if (sets.length === 0) {
+      return;
+    }
+    values.push(actorId ?? null);
+    await this.db.query(
+      `update shipments set ${sets.join(', ')}, updated_by = $${values.length + 1}
+       where id = $1 and is_active`,
+      [id, ...values],
     );
   }
 }

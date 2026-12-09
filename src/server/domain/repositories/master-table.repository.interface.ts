@@ -24,4 +24,8 @@ export interface IMasterTableRepository {
     id: string,
     values: Record<string, unknown>,
   ): Promise<MasterTableRow | null>;
+  createRow(
+    definition: MasterTableDefinition,
+    values: Record<string, unknown>,
+  ): Promise<MasterTableRow>;
 }

@@ -16,6 +16,13 @@ import { createDashboardRoutes } from './dashboard.handler.js';
 import { createMasterDataRoutes } from './master-data.handler.js';
 import { createMasterTableRoutes } from './master-table.handler.js';
 import { createAuditLogRoutes } from './audit-log.handler.js';
+import { createOptionRoutes } from './option.handler.js';
+import { createQuotationRoutes } from './quotation.handler.js';
+import { createOrderManagementRoutes } from './order-management.handler.js';
+import { createPaymentImportRoutes } from './payment-import.handler.js';
+import { createTodoTaskRoutes } from './todo-task.handler.js';
+import { createAiOrderRoutes } from './ai-order.handler.js';
+import { createAiBusinessDataRoutes } from './ai-business-data.handler.js';
 
 export function createApp(services: Services, env: Env): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -33,12 +40,28 @@ export function createApp(services: Services, env: Env): Hono<AppEnv> {
     cors({
       origin: origins,
       allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-      allowHeaders: ['Authorization', 'Content-Type'],
+      allowHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key'],
       maxAge: 600,
     }),
   );
   app.route('/api/auth', createLoginRoute(env));
   app.use('/api/*', createAuthMiddleware(env));
+
+  // 実行時の機能フラグ（AWS/DeepSeekの接続情報は返さない）
+  app.get('/api/features', (c) =>
+    c.json({
+      aiOrderEnabled: env.AI_ORDER_ENABLED && Boolean(services.aiOrder),
+      aiOrderMaxSteps: env.AI_MAX_STEPS,
+    }),
+  );
+
+  // AI受注Gatewayは業務Serviceを呼び出さない独立ルート
+  if (services.aiOrder) {
+    app.route('/api/ai/order', createAiOrderRoutes(services.aiOrder));
+  }
+  if (services.aiBusinessData) {
+    app.route('/api/ai/business', createAiBusinessDataRoutes(services.aiBusinessData));
+  }
 
   // 仕様: GET /api/me
   app.route('/api', createAuthRoutes());
@@ -50,6 +73,11 @@ export function createApp(services: Services, env: Env): Hono<AppEnv> {
   app.route('/api/invoices', createInvoiceRoutes(services));
   app.route('/api/import-applications', createImportApplicationRoutes(services));
   app.route('/api/audit-logs', createAuditLogRoutes(services));
+  app.route('/api/options', createOptionRoutes(services));
+  app.route('/api/quotations', createQuotationRoutes(services));
+  app.route('/api/order-management', createOrderManagementRoutes(services));
+  app.route('/api/payment-imports', createPaymentImportRoutes(services));
+  app.route('/api/todos', createTodoTaskRoutes(services));
   app.route('/api/master', createMasterTableRoutes(services));
   app.route('/api', createMasterDataRoutes(services));
 

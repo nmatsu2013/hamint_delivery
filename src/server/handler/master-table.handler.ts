@@ -3,6 +3,7 @@ import type { AppEnv } from './app-env.js';
 import type { Services } from '../service/services.js';
 import { parseJson, parseQuery, requireUuid } from './validation.js';
 import { MasterRowsQuerySchema, MasterRowUpdateSchema } from './dto/master-table.schemas.js';
+import { requireRole } from './middleware/require-role.js';
 
 export function createMasterTableRoutes(services: Services): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
@@ -21,7 +22,7 @@ export function createMasterTableRoutes(services: Services): Hono<AppEnv> {
     return c.json(result);
   });
 
-  routes.patch('/tables/:tableName/rows/:id', async (c) => {
+  routes.patch('/tables/:tableName/rows/:id', requireRole('admin','office'), async (c) => {
     const body = await parseJson(c, MasterRowUpdateSchema);
     const id = requireUuid(c.req.param('id'), 'レコード');
     const result = await services.masterTables.updateRow(
@@ -31,6 +32,11 @@ export function createMasterTableRoutes(services: Services): Hono<AppEnv> {
       c.get('actor'),
     );
     return c.json(result);
+  });
+  routes.post('/tables/:tableName/rows',requireRole('admin','office'),async(c)=>{
+    const body=await parseJson(c,MasterRowUpdateSchema);
+    const result=await services.masterTables.createRow(c.req.param('tableName'),body.values,c.get('actor'));
+    return c.json(result,201);
   });
 
   return routes;

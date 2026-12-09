@@ -46,3 +46,68 @@ export class UnauthorizedError extends DomainError {
     super(message, 'UNAUTHORIZED');
   }
 }
+export class ForbiddenError extends DomainError {
+  constructor(message='この操作を行う権限がありません'){super(message,'FORBIDDEN');}
+}
+
+// ---- AI受注登録 ----
+
+export class AiFeatureDisabledError extends DomainError {
+  constructor() {
+    super('AI受注機能は現在利用できません', 'FEATURE_DISABLED');
+    this.name = 'AiFeatureDisabledError';
+  }
+}
+
+export class AiSessionNotFoundError extends DomainError {
+  constructor() {
+    super('AIの会話が見つかりません。新しい会話を開始してください。', 'AI_SESSION_NOT_FOUND');
+    this.name = 'AiSessionNotFoundError';
+  }
+}
+
+export class AiSessionRevisionConflictError extends DomainError {
+  constructor() {
+    super('別の画面で会話が更新されました。再読み込みします。', 'AI_SESSION_REVISION_CONFLICT');
+    this.name = 'AiSessionRevisionConflictError';
+  }
+}
+
+export class AiLimitExceededError extends DomainError {
+  constructor(scope: 'user' | 'global') {
+    super(
+      '本日のAI利用上限に達しました。',
+      scope === 'user' ? 'AI_USER_LIMIT_EXCEEDED' : 'AI_GLOBAL_LIMIT_EXCEEDED',
+    );
+    this.name = 'AiLimitExceededError';
+  }
+}
+
+export class AiRequestInProgressError extends DomainError {
+  constructor() {
+    super('同じリクエストを処理中です。少し待ってから再試行してください。', 'AI_REQUEST_IN_PROGRESS');
+    this.name = 'AiRequestInProgressError';
+  }
+}
+
+export class AiUpstreamError extends DomainError {
+  constructor(message = 'AIに接続できませんでした。時間をおいて再試行してください。') {
+    super(message, 'AI_UPSTREAM_ERROR');
+    this.name = 'AiUpstreamError';
+  }
+}
+
+export class AiTimeoutError extends DomainError {
+  constructor() {
+    super('AIに接続できませんでした。時間をおいて再試行してください。', 'AI_TIMEOUT');
+    this.name = 'AiTimeoutError';
+  }
+}
+
+export class IdempotencyKeyReusedError extends DomainError {
+  constructor() {
+    super('同じIdempotency-Keyが異なる内容で使用されています', 'IDEMPOTENCY_KEY_REUSED');
+    this.name = 'IdempotencyKeyReusedError';
+  }
+}
+

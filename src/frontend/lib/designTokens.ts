@@ -48,8 +48,9 @@ export const DESIGN_TOKENS = {
   },
   paymentStatusColors: {
     未請求: '#5B6B80',
-    '未入金（請求済）': '#9A2B1F',
-    入金済: '#14633A',
+    請求済み: '#1F4E86',
+    入金保留: '#A15C00',
+    入金済み: '#14633A',
   } as Record<string, string>,
   progressStepColors: [
     '#16A34A', // 1: 受注 (緑)

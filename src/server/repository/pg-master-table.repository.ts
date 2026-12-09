@@ -42,6 +42,7 @@ const LOOKUP_SQL: Record<string, string> = {
     select l.id, l.lot_no || ' / ' || p.product_name as label
     from lots l join products p on p.id = l.product_id
     where l.id = any($1::uuid[])`,
+  quotations: `select id, quotation_no as label from quotations where id = any($1::uuid[])`,
 };
 
 function quoteIdentifier(value: string): string {
@@ -183,6 +184,26 @@ export class PgMasterTableRepository implements IMasterTableRepository {
       item.values[column.name] = normalizeValue(column, row[column.name]);
     }
     await this.attachDisplayValues(definition, [item]);
+    return item;
+  }
+
+  async createRow(
+    definition: MasterTableDefinition,
+    values: Record<string, unknown>,
+  ): Promise<MasterTableRow> {
+    const entries = Object.entries(values);
+    const columns = entries.map(([name]) => quoteIdentifier(name));
+    const params = entries.map(([, value]) => value);
+    const placeholders = entries.map((_, index) => `$${index + 1}`);
+    const selectedColumns = definition.columns.map((column) => quoteIdentifier(column.name));
+    const result = await this.db.query<Record<string, unknown>>(
+      `insert into ${quoteIdentifier(definition.name)} (${columns.join(', ')})
+       values (${placeholders.join(', ')}) returning ${selectedColumns.join(', ')}`,
+      params,
+    );
+    const row = result.rows[0];
+    const item: MasterTableRow = { id:String(row.id), values:{}, displayValues:{} };
+    for (const column of definition.columns) item.values[column.name]=normalizeValue(column,row[column.name]);
     return item;
   }
 

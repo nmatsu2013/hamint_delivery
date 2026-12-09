@@ -121,6 +121,9 @@ const DIRECTION_ALIASES: Record<string, ShipmentDirection> = {
   international: 'international',
   国内配送: 'domestic',
   国際輸送: 'international',
+  direct: 'direct',
+  直送: 'direct',
+  '直送（国際宅配）': 'direct',
 };
 
 const MOVEMENT_ALIASES: Record<string, LotMovementType> = {

@@ -20,6 +20,9 @@ export function createImportApplication(payload: {
   appliedDate?: string;
   note?: string;
   customsBroker?: string;
+  mhlwApplicationNo?: string;
+  carrierSubmittedDate?: string;
+  awbNo?: string;
 }) {
   return api.post<ImportApplication>('/import-applications', payload);
 }
@@ -27,12 +30,16 @@ export function createImportApplication(payload: {
 export function updateImportApplicationStatus(
   id: string,
   payload: {
-    status: string;
+    status?: string;
+    mhlwStatus?: string;
     confirmedDate?: string;
     note?: string;
     customsBroker?: string;
     importPermitDate?: string;
     declarationNo?: string;
+    mhlwApplicationNo?: string;
+    carrierSubmittedDate?: string;
+    awbNo?: string;
     taxableValue?: number;
     dutyTotal?: number;
     importConsumptionTax?: number;

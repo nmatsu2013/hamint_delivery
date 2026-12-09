@@ -32,6 +32,17 @@ export function createPurchaseOrdersFromSo(payload: {
   return api.post<{ items: PurchaseOrder[] }>('/purchase-orders/create-from-so', payload);
 }
 
+export function updatePurchaseOrderManagement(
+  id: string,
+  payload: {
+    boxStatus?: string | null;
+    packingListStatus?: string | null;
+    payoneerSubmittedDate?: string | null;
+  },
+) {
+  return api.patch<PurchaseOrder>(`/purchase-orders/${id}/management`, payload);
+}
+
 export function inspectPurchaseOrderLine(
   purchaseOrderId: string,
   payload: {

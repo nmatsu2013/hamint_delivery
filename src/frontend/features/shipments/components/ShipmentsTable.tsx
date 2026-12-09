@@ -7,9 +7,17 @@ interface Props {
   items: ShipmentSummary[];
   onDeliver: (id: string, deliveredDate: string) => void;
   delivering: boolean;
+  onEdit?: (shipment: ShipmentSummary) => void;
+  showDirection?: boolean;
 }
 
-export function ShipmentsTable({ items, onDeliver, delivering }: Props) {
+const DIRECTION_LABELS: Record<ShipmentSummary['direction'], string> = {
+  domestic: '国内配送',
+  international: '国際輸送',
+  direct: '直送（国際宅配）',
+};
+
+export function ShipmentsTable({ items, onDeliver, delivering, onEdit, showDirection = true }: Props) {
   if (items.length === 0) {
     return <div className="empty-state">配送はまだありません</div>;
   }
@@ -18,7 +26,7 @@ export function ShipmentsTable({ items, onDeliver, delivering }: Props) {
       <table className="data-table">
         <thead>
           <tr>
-            <th>区分</th>
+            {showDirection ? <th>区分</th> : null}
             <th>出荷番号</th>
             <th>受注 / 発注</th>
             <th>状態</th>
@@ -28,12 +36,13 @@ export function ShipmentsTable({ items, onDeliver, delivering }: Props) {
             <th>追跡番号</th>
             <th className="align-right">数量</th>
             <th>納品登録</th>
+            {onEdit ? <th /> : null}
           </tr>
         </thead>
         <tbody>
           {items.map((shipment) => (
             <tr key={shipment.id}>
-              <td>{shipment.directionLabel}</td>
+              {showDirection ? <td>{shipment.directionLabel || DIRECTION_LABELS[shipment.direction]}</td> : null}
               <td className="mono">{shipment.shipmentNo}</td>
               <td className="mono">{shipment.orderNo ?? shipment.poNo ?? '—'}</td>
               <td>
@@ -51,6 +60,17 @@ export function ShipmentsTable({ items, onDeliver, delivering }: Props) {
                   <DeliverControl shipment={shipment} onDeliver={onDeliver} delivering={delivering} />
                 )}
               </td>
+              {onEdit ? (
+                <td className="align-right">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onEdit(shipment)}
+                  >
+                    編集
+                  </button>
+                </td>
+              ) : null}
             </tr>
           ))}
         </tbody>

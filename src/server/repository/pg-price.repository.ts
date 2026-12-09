@@ -32,6 +32,13 @@ export class PgPriceRepository implements IPriceRepository {
     return row ? toNumber(row.unit_price) : null;
   }
 
+  async resolveCustomerDiscountRate(customerId:string,targetDate:string):Promise<number|null>{
+    const result=await this.db.query<{discount_rate:string}>(`select discount_rate from customer_discount_rates
+      where customer_id=$1 and valid_from <= $2::date and valid_to >= $2::date and is_active
+      order by valid_from desc limit 1`,[customerId,targetDate]);
+    return result.rows[0]?toNumber(result.rows[0].discount_rate):null;
+  }
+
   async resolveSupplierCost(
     productId: string,
     targetDate: string,

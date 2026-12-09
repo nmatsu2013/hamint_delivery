@@ -21,6 +21,10 @@ export function updateMasterRow(
   );
 }
 
+export function createMasterRow(tableName:string,values:Record<string,unknown>){
+  return api.post<MasterTableUpdateResponse>(`/master/tables/${encodeURIComponent(tableName)}/rows`,{values});
+}
+
 export function getMasterRows(tableName: string, params: MasterRowsParams) {
   const query = new URLSearchParams();
   if (params.q) query.set('q', params.q);

@@ -2,6 +2,7 @@ import type {
   PurchaseOrderEntity,
   PurchaseOrderLineEntity,
   PurchaseOrderSummaryEntity,
+  UpdatePurchaseOrderManagementInput,
 } from '../domain/entities/purchase-order.entity.js';
 import { normalizePurchaseOrderStatus } from '../domain/entities/status-mapper.js';
 import type { PurchaseOrderStatus } from '../domain/entities/status.js';
@@ -11,6 +12,13 @@ import type {
   ReceiveUpdateData,
 } from '../domain/repositories/purchase-order.repository.interface.js';
 import { toNullableNumber, toNullableString, toNumber, type Queryable } from './database.js';
+import { buildPartialUpdate } from './sql-support.js';
+
+const PO_MANAGEMENT_COLUMNS = {
+  boxStatus: 'box_status',
+  packingListStatus: 'packing_list_status',
+  payoneerSubmittedDate: 'payoneer_submitted_date',
+} as const;
 
 interface PoRow {
   id: string;
@@ -23,6 +31,9 @@ interface PoRow {
   total_amount: string;
   status: string;
   note: string | null;
+  box_status: string | null;
+  packing_list_status: string | null;
+  payoneer_submitted_date: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -154,6 +165,9 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
       totalAmount: toNumber(row.total_amount),
       status: normalizePurchaseOrderStatus(row.status),
       note: row.note,
+      boxStatus: row.box_status,
+      packingListStatus: row.packing_list_status,
+      payoneerSubmittedDate: row.payoneer_submitted_date,
       isActive: row.is_active,
       lines,
       createdAt: row.created_at,
@@ -176,8 +190,9 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
   async save(po: PurchaseOrderEntity): Promise<void> {
     await this.db.query(
       `insert into purchase_orders
-        (id, po_no, supplier_id, ordered_date, promised_date, currency, total_amount, status, note, is_active)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,true)`,
+        (id, po_no, supplier_id, ordered_date, promised_date, currency, total_amount, status, note,
+         box_status, packing_list_status, payoneer_submitted_date, is_active)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true)`,
       [
         po.id,
         po.poNo,
@@ -188,6 +203,9 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
         po.totalAmount,
         po.status,
         po.note,
+        po.boxStatus,
+        po.packingListStatus,
+        po.payoneerSubmittedDate,
       ],
     );
     for (const line of po.lines) {
@@ -217,6 +235,22 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
     await this.db.query(
       `update purchase_orders set status = $2, updated_by = $3 where id = $1`,
       [id, status, actorId ?? null],
+    );
+  }
+
+  async updateManagement(
+    id: string,
+    input: UpdatePurchaseOrderManagementInput,
+    actorId?: string,
+  ): Promise<void> {
+    const { sets, values } = buildPartialUpdate(input, PO_MANAGEMENT_COLUMNS, 2);
+    if (sets.length === 0) {
+      return;
+    }
+    const actorIndex = values.length + 2;
+    await this.db.query(
+      `update purchase_orders set ${sets.join(', ')}, updated_by = $${actorIndex} where id = $1`,
+      [id, ...values, actorId ?? null],
     );
   }
 
@@ -291,6 +325,9 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
       currency: row.currency,
       totalAmount: toNumber(row.total_amount),
       status: normalizePurchaseOrderStatus(row.status) as PurchaseOrderStatus,
+      boxStatus: row.box_status,
+      packingListStatus: row.packing_list_status,
+      payoneerSubmittedDate: row.payoneer_submitted_date,
       lineCount: toNumber(row.line_count),
       totalQuantity: toNumber(row.total_quantity),
     }));

@@ -18,11 +18,15 @@ export class PgDatabase {
   readonly pool: Pool;
 
   constructor(connectionString: string) {
+    const isServerless = Boolean(process.env.VERCEL);
     this.pool = new Pool({
       ...createPgConfig(connectionString),
-      max: 10,
-      idleTimeoutMillis: 30_000,
+      // VercelではFunctionインスタンスごとにPoolが作られるため、Supabaseの
+      // セッションプーラー上限を使い切らないよう1接続に限定して早めに解放する。
+      max: isServerless ? 1 : 10,
+      idleTimeoutMillis: isServerless ? 5_000 : 30_000,
       connectionTimeoutMillis: 10_000,
+      allowExitOnIdle: isServerless,
     });
   }
 

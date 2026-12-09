@@ -1,3 +1,5 @@
+import type { BillingCycle } from './status.js';
+
 export interface CustomerEntity {
   id: string;
   customerCode: string;
@@ -12,6 +14,10 @@ export interface CustomerEntity {
   paymentTerms: string | null;
   licenseInfo: string | null;
   note: string | null;
+  customerSymbol: string | null;
+  region: string | null;
+  transferName: string | null;
+  billingCycle: BillingCycle;
   isActive: boolean;
 }
 
@@ -26,4 +32,51 @@ export interface CustomerAddressEntity {
   deliveryNote: string | null;
   isDefault: boolean;
   isActive: boolean;
+}
+
+export type CustomerAliasKind = 'ja' | 'en' | 'kana' | 'variant' | 'transfer';
+export interface CustomerNameAliasEntity {
+  id: string; customerId: string; alias: string; aliasNormalized: string;
+  aliasKind: CustomerAliasKind; isActive: boolean;
+}
+export interface CustomerSearchResult extends CustomerEntity {
+  matchedAlias: string | null;
+  matchedAliasKind: CustomerAliasKind | null;
+}
+
+export type ProfileImageType = 'profile' | 'credential' | 'document';
+
+export interface ProfileImageEntity {
+  id: string;
+  title: string;
+  fileName: string;
+  mimeType: string;
+  dataUrl: string;
+  imageType?: ProfileImageType;
+  createdAt: string;
+}
+
+export interface DoctorEntity {
+  id: string;
+  customerId: string;
+  customerName?: string;
+  displayName: string;
+  displayNameKana: string | null;
+  department: string | null;
+  email: string | null;
+  tel: string | null;
+  birthDate: string | null;
+  gender: 'male' | 'female' | 'other' | 'undisclosed' | null;
+  address: string | null;
+  profile: string | null;
+  affiliations: string | null;
+  qualifications: string | null;
+  specialty: string | null;
+  treatmentStyle: string | null;
+  message: string | null;
+  employeeIdentifier: string | null;
+  employeeNumber: string | null;
+  status: string;
+  isActive: boolean;
+  images: ProfileImageEntity[];
 }

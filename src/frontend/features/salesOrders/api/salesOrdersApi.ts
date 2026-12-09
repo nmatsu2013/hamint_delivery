@@ -3,9 +3,11 @@ import type {
   CreateSalesOrderPayload,
   DashboardKpis,
   ListResponse,
+  OrderStatusNote,
   SalesOrder,
   SalesOrderDetail,
   SalesOrderSummary,
+  UpdateSalesOrderManagementPayload,
 } from '../../../types/api';
 
 export interface SalesOrderQuery {
@@ -49,6 +51,34 @@ export function createSalesOrder(payload: CreateSalesOrderPayload) {
   return api.post<SalesOrder>('/sales-orders', payload);
 }
 
+/** AI受注フロー用。同じ下書きの再送でも重複登録しないようIdempotency-Keyを付ける。 */
+export function createSalesOrderIdempotent(
+  payload: CreateSalesOrderPayload,
+  idempotencyKey: string,
+) {
+  return api.post<SalesOrder>('/sales-orders', payload, {
+    headers: { 'Idempotency-Key': idempotencyKey },
+  });
+}
+
 export function cancelSalesOrder(id: string) {
   return api.patch<SalesOrder>(`/sales-orders/${id}/cancel`, {});
+}
+
+export function updateSalesOrderManagement(
+  id: string,
+  payload: UpdateSalesOrderManagementPayload,
+) {
+  return api.patch<SalesOrder>(`/sales-orders/${id}/management`, payload);
+}
+
+export function addOrderStatusNote(
+  id: string,
+  payload: { notedOn?: string; content: string },
+) {
+  return api.post<OrderStatusNote>(`/sales-orders/${id}/notes`, payload);
+}
+
+export function deleteOrderStatusNote(orderId: string, noteId: string) {
+  return api.delete(`/sales-orders/${orderId}/notes/${noteId}`);
 }

@@ -2,6 +2,7 @@ import type {
   PurchaseOrderEntity,
   PurchaseOrderLineEntity,
   PurchaseOrderSummaryEntity,
+  UpdatePurchaseOrderManagementInput,
 } from '../entities/purchase-order.entity.js';
 
 export interface PurchaseOrderListParams {
@@ -29,6 +30,11 @@ export interface IPurchaseOrderRepository {
   generatePoNo(date: Date): Promise<string>;
   save(po: PurchaseOrderEntity): Promise<void>;
   updateStatus(id: string, status: string, actorId?: string): Promise<void>;
+  updateManagement(
+    id: string,
+    input: UpdatePurchaseOrderManagementInput,
+    actorId?: string,
+  ): Promise<void>;
   updateReceived(orderLineId: string, data: ReceiveUpdateData): Promise<void>;
   list(params: PurchaseOrderListParams): Promise<{ items: PurchaseOrderSummaryEntity[]; total: number }>;
 }

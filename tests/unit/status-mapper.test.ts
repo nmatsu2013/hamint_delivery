@@ -29,6 +29,7 @@ describe('status-mapper', () => {
     expect(normalizeSalesOrderLineStatus('輸送中')).toBe('輸送中');
     expect(normalizeShipmentDirection('国際輸送')).toBe('international');
     expect(normalizeShipmentDirection('domestic')).toBe('domestic');
+    expect(normalizeShipmentDirection('直送')).toBe('direct');
     expect(normalizeLotMovementType('shipment')).toBe('shipment');
     expect(normalizeLotMovementType('入荷')).toBe('receipt');
   });

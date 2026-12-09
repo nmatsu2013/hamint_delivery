@@ -105,6 +105,17 @@ npm run dev
 - パスワード: `hamint_password`
 - ロール・権限分岐はありません。ログイン後はすべての画面と操作を利用できます。
 
+### 6. AI受注登録（任意）
+
+`AI_ORDER_ENABLED=true` のとき、ヘッダーのユーザー名の右に「AIにお願いする」が表示されます（`GET /api/features` で判定）。
+
+- 必須: `DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`（Tool Calling対応モデル。例: `deepseek-chat`）
+- セッション保存先: `AI_SESSION_STORE=dynamodb`（既定・要IAM）または `postgres`
+  - `postgres` はSupabaseのTransaction pooler（6543）へ自動的に分離し、Session pooler（5432）の接続を圧迫しません
+  - `postgres` の場合は `npm run db:migrate` で `0012_ai_order_postgres_store.sql` を適用してください
+- 本番はVercelのProduction環境変数に設定して再デプロイします
+- 詳細は [`詳細設計.md`](./詳細設計.md) を参照してください
+
 ## API概要
 
 すべて `/api` 配下。認証ヘッダーは `Authorization: Bearer <token>`。
@@ -121,6 +132,7 @@ npm run dev
 | マスタ | `GET /api/customers`, `GET /api/customers/:id/addresses`, `GET /api/products`, `GET /api/prices/resolve` |
 | マスタ管理 | `GET /api/master/tables`, `GET /api/master/tables/:tableName/rows`（22テーブル・読み取り専用） |
 | 監査 | `GET /api/audit-logs` |
+| AI受注 | `POST /api/ai/order/next`, `POST /api/ai/order/results`, `GET /api/ai/order/sessions/:id`, `POST /api/ai/order/complete`, `POST /api/ai/order/cancel`, `GET /api/features` |
 | ログイン | `POST /api/auth/login` |
 
 ## 受入テスト結果

@@ -2,6 +2,7 @@ export interface Actor {
   id?: string;
   userId: string;
   name?: string;
+  role: 'admin'|'office'|'sales';
 }
 
 export interface ListResponse<T> {
@@ -33,6 +34,10 @@ export interface SalesOrderLine {
   supplierId?: string;
   quantity: number;
   unitPrice: number;
+  orderUnit: string | null;
+  pieceQty: number | null;
+  productNote: string | null;
+  stockCheckStatus: string | null;
   currency: string;
   lineStatus: string;
   shippedQuantity: number;
@@ -48,6 +53,7 @@ export interface SalesOrderSummary {
   shipToId: string;
   shipToName: string;
   requestedDate: string | null;
+  salesRep: string | null;
   status: string;
   totalAmount: number;
   currency: string;
@@ -70,6 +76,10 @@ export interface SalesOrder {
   totalAmount: number;
   currency: string;
   note: string | null;
+  salesRep: string | null;
+  orderChannel: string | null;
+  dealType: string | null;
+  billingNote: string | null;
   isActive: boolean;
   lines: SalesOrderLine[];
   paymentStatus?: string;
@@ -113,6 +123,9 @@ export interface PurchaseOrder {
   totalAmount: number;
   status: string;
   note: string | null;
+  boxStatus: string | null;
+  packingListStatus: string | null;
+  payoneerSubmittedDate: string | null;
   isActive: boolean;
   lines: PurchaseOrderLine[];
   createdAt: string;
@@ -128,6 +141,9 @@ export interface PurchaseOrderSummary {
   currency: string;
   totalAmount: number;
   status: string;
+  boxStatus: string | null;
+  packingListStatus: string | null;
+  payoneerSubmittedDate: string | null;
   lineCount: number;
   totalQuantity: number;
 }
@@ -155,6 +171,11 @@ export interface ImportApplication {
   customsBroker: string | null;
   importPermitDate: string | null;
   declarationNo: string | null;
+  mhlwApplicationNo: string | null;
+  carrierSubmittedDate: string | null;
+  awbNo: string | null;
+  mhlwStatus: string;
+  customsStatus: string;
   taxableValue?: number | null;
   dutyTotal?: number | null;
   importConsumptionTax?: number | null;
@@ -182,7 +203,7 @@ export interface ShipmentLine {
 export interface Shipment {
   id: string;
   shipmentNo: string;
-  direction: 'domestic' | 'international';
+  direction: 'domestic' | 'international' | 'direct';
   salesOrderId: string | null;
   shipToId: string | null;
   purchaseOrderId: string | null;
@@ -195,6 +216,9 @@ export interface Shipment {
   blAwbNo: string | null;
   etd: string | null;
   eta: string | null;
+  carrierBookedDate: string | null;
+  scheduledDeliveryDate: string | null;
+  note: string | null;
   isActive: boolean;
   lines: ShipmentLine[];
   createdAt: string;
@@ -204,7 +228,7 @@ export interface Shipment {
 export interface ShipmentSummary {
   id: string;
   shipmentNo: string;
-  direction: 'domestic' | 'international';
+  direction: 'domestic' | 'international' | 'direct';
   directionLabel: string;
   status: string;
   shippedDate: string | null;
@@ -214,6 +238,23 @@ export interface ShipmentSummary {
   orderNo?: string;
   poNo?: string;
   totalQuantity: number;
+}
+
+export interface DeliverySchedule {
+  id: string;
+  customerId: string;
+  customerName: string;
+  productId: string;
+  productCode: string;
+  productName: string;
+  scheduledDate: string;
+  startTime: string;
+  endTime: string;
+  deliveryWindow: 'am' | 'pm';
+  status: 'scheduled' | 'delivering' | 'delivered' | 'cancelled';
+  assigneeName: string | null;
+  quantity: number;
+  note: string | null;
 }
 
 export interface Payment {
@@ -245,7 +286,15 @@ export interface Invoice {
   customerId: string;
   customerName?: string;
   invoiceDate: string;
-  dueDate: string;
+  dueDate: string | null;
+  invoiceType: 'per_order' | 'monthly';
+  billingMonth: string | null;
+  closingDate: string | null;
+  sentDate: string | null;
+  sendMethod: string | null;
+  paymentNotifiedDate: string | null;
+  documentUrl: string | null;
+  paymentAlertDate: string | null;
   amount: number;
   currency: string;
   status: string;
@@ -264,7 +313,14 @@ export interface InvoiceSummary {
   invoiceNo: string;
   customerName: string;
   invoiceDate: string;
-  dueDate: string;
+  dueDate: string | null;
+  invoiceType: 'per_order' | 'monthly';
+  billingMonth: string | null;
+  sentDate: string | null;
+  sendMethod: string | null;
+  paymentNotifiedDate: string | null;
+  paymentAlertDate: string | null;
+  documentUrl: string | null;
   amount: number;
   currency: string;
   status: string;
@@ -273,11 +329,21 @@ export interface InvoiceSummary {
   orderNos: string[];
 }
 
+export interface OrderStatusNote {
+  id: string;
+  salesOrderId: string;
+  notedOn: string;
+  content: string;
+  createdBy: string | null;
+  createdAt: string;
+}
+
 export interface ProgressStep {
   key: string;
   label: string;
   completed: boolean;
   completedAt: string | null;
+  skipped?: boolean;
 }
 
 export interface SalesOrderDetail {
@@ -286,6 +352,7 @@ export interface SalesOrderDetail {
   importApplications: ImportApplication[];
   shipments: Shipment[];
   invoices: Invoice[];
+  notes: OrderStatusNote[];
   progress: ProgressStep[];
 }
 
@@ -303,8 +370,29 @@ export interface Customer {
   paymentTerms: string | null;
   licenseInfo: string | null;
   note: string | null;
+  customerSymbol: string | null;
+  region: string | null;
+  transferName: string | null;
+  billingCycle: 'per_order' | 'monthly';
   isActive: boolean;
 }
+
+export type ProfileImageType = 'profile' | 'credential' | 'document';
+export interface ProfileImage {
+  id:string; title:string; fileName:string; mimeType:string; dataUrl:string;
+  imageType?:ProfileImageType; createdAt:string;
+}
+export interface Doctor {
+  id:string; customerId:string; customerName?:string; displayName:string; displayNameKana:string|null;
+  department:string|null; email:string|null; tel:string|null; birthDate:string|null;
+  gender:'male'|'female'|'other'|'undisclosed'|null; address:string|null; profile:string|null;
+  affiliations:string|null; qualifications:string|null; specialty:string|null; treatmentStyle:string|null;
+  message:string|null; employeeIdentifier:string|null; employeeNumber:string|null; status:string;
+  isActive:boolean; images:ProfileImage[];
+}
+export type CustomerAliasKind='ja'|'en'|'kana'|'variant'|'transfer';
+export interface CustomerNameAlias {id:string;customerId:string;alias:string;aliasNormalized:string;aliasKind:CustomerAliasKind;isActive:boolean;}
+export interface CustomerProfile { customer:Customer; doctors:Doctor[]; images:ProfileImage[]; addresses:CustomerAddress[]; aliases:CustomerNameAlias[]; }
 
 export interface CustomerAddress {
   id: string;
@@ -382,7 +470,31 @@ export interface CreateSalesOrderPayload {
   shipToId: string;
   requestedDate?: string;
   note?: string;
-  lines: Array<{ productId: string; quantity: number }>;
+  salesRep?: string | null;
+  orderChannel?: string | null;
+  dealType?: string | null;
+  billingNote?: string | null;
+  lines: Array<{
+    productId: string;
+    quantity: number;
+    orderUnit?: string | null;
+    pieceQty?: number | null;
+    productNote?: string | null;
+  }>;
+}
+
+export interface UpdateSalesOrderManagementPayload {
+  salesRep?: string | null;
+  orderChannel?: string | null;
+  dealType?: string | null;
+  billingNote?: string | null;
+  lines?: Array<{
+    id: string;
+    orderUnit?: string | null;
+    pieceQty?: number | null;
+    productNote?: string | null;
+    stockCheckStatus?: string | null;
+  }>;
 }
 
 export interface CreateDomesticShipmentPayload {
@@ -402,5 +514,180 @@ export interface CreateInternationalShipmentPayload {
   transportMode?: string;
   etd?: string;
   eta?: string;
+}
+
+export interface CreateDirectShipmentPayload {
+  purchaseOrderId: string;
+  salesOrderId: string;
+  carrier: string;
+  blAwbNo?: string;
+  carrierBookedDate?: string;
+  etd?: string;
+  shippedDate?: string;
+  scheduledDeliveryDate?: string;
+  note?: string;
+}
+
+export interface UpdateShipmentPayload {
+  carrier?: string | null;
+  blAwbNo?: string | null;
+  carrierBookedDate?: string | null;
+  etd?: string | null;
+  shippedDate?: string | null;
+  scheduledDeliveryDate?: string | null;
+  note?: string | null;
+}
+
+export type OptionListKey =
+  | 'progress'
+  | 'presence'
+  | 'region'
+  | 'sales_rep'
+  | 'necessity'
+  | 'deal_type'
+  | 'order_unit'
+  | 'order_channel'
+  | 'invoice_send_method'
+  | 'carrier'
+  | 'mhlw_status'
+  | 'customs_status'
+  | 'note_tag';
+
+export interface OptionValue {
+  id: string;
+  listKey: OptionListKey;
+  value: string;
+  sortOrder: number;
+  note: string | null;
+  isActive: boolean;
+}
+
+export interface QuotationLine {
+  id: string;
+  quotationId: string;
+  lineNo: number;
+  productId: string;
+  productCode?: string;
+  productName?: string;
+  quantity: number;
+  orderUnit: string | null;
+  pieceQty: number | null;
+  unitPrice: number | null;
+  currency: string;
+  lineNote: string | null;
+}
+
+export interface Quotation {
+  id: string;
+  quotationNo: string;
+  customerId: string;
+  customerName?: string;
+  salesRep: string | null;
+  requestedDate: string | null;
+  requestMethod: string | null;
+  sentDate: string | null;
+  orderedDate: string | null;
+  salesOrderId: string | null;
+  salesOrderNo?: string | null;
+  note: string | null;
+  isActive: boolean;
+  lines: QuotationLine[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuotationSummary {
+  id: string;
+  quotationNo: string;
+  customerId: string;
+  customerName: string;
+  salesRep: string | null;
+  requestedDate: string | null;
+  requestMethod: string | null;
+  sentDate: string | null;
+  orderedDate: string | null;
+  salesOrderId: string | null;
+  salesOrderNo: string | null;
+  status: '未送付' | '送付済' | '受注済';
+  lineCount: number;
+}
+
+export interface CreateQuotationLinePayload {
+  productId: string;
+  quantity: number;
+  orderUnit?: string | null;
+  pieceQty?: number | null;
+  unitPrice?: number | null;
+  lineNote?: string | null;
+}
+
+export interface CreateQuotationPayload {
+  quotationNo?: string;
+  customerId: string;
+  salesRep?: string | null;
+  requestedDate?: string | null;
+  requestMethod?: string | null;
+  sentDate?: string | null;
+  note?: string | null;
+  lines: CreateQuotationLinePayload[];
+}
+
+export interface UpdateQuotationPayload {
+  salesRep?: string | null;
+  requestedDate?: string | null;
+  requestMethod?: string | null;
+  sentDate?: string | null;
+  note?: string | null;
+  lines?: CreateQuotationLinePayload[];
+}
+
+export interface OrderManagementRow {
+  salesOrderLineId: string;
+  salesOrderId: string;
+  invoiceNo: string | null;
+  invoiceUrl: string | null;
+  customerSymbol: string | null;
+  clinicName: string;
+  salesRep: string | null;
+  productName: string;
+  quantity: number;
+  orderUnit: string | null;
+  pieceQty: number | null;
+  billingNote: string | null;
+  productNote: string | null;
+  stockCheckStatus: string | null;
+  orderDate: string;
+  orderChannel: string | null;
+  invoiceSentDate: string | null;
+  invoiceSendMethod: string | null;
+  paymentAlertDate: string | null;
+  dueDate: string | null;
+  transferName: string | null;
+  invoiceAmount: number | null;
+  paymentNotifiedDate: string | null;
+  paidDate: string | null;
+  poOrderedDate: string | null;
+  poNo: string | null;
+  dealType: string | null;
+  boxStatus: string | null;
+  packingListStatus: string | null;
+  carrierBookedDate: string | null;
+  carrier: string | null;
+  scheduledShipDate: string | null;
+  shippedDate: string | null;
+  scheduledDeliveryDate: string | null;
+  importDocsSentDate: string | null;
+  mhlwApplicationNo: string | null;
+  importDocsReturnedDate: string | null;
+  carrierSubmittedDate: string | null;
+  blAwbNo: string | null;
+  deliveredDate: string | null;
+  shippingNote: string | null;
+  region: string | null;
+  paidPlus21Date: string | null;
+  orderPlus21Date: string | null;
+  productCode: string;
+  payoneerSubmittedDate: string | null;
+  statusNotes: string | null;
 }
 

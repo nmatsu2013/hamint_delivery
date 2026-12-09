@@ -10,6 +10,12 @@ import type { IPurchaseOrderRepository } from './purchase-order.repository.inter
 import type { ISalesOrderRepository } from './sales-order.repository.interface.js';
 import type { IShipmentRepository } from './shipment.repository.interface.js';
 import type { IMasterTableRepository } from './master-table.repository.interface.js';
+import type { IOptionRepository } from './option.repository.interface.js';
+import type { IOrderManagementRepository } from './order-management.repository.interface.js';
+import type { IOrderStatusNoteRepository } from './order-status-note.repository.interface.js';
+import type { IQuotationRepository } from './quotation.repository.interface.js';
+import type { IPaymentImportRepository } from './payment-import.repository.interface.js';
+import type { ITodoTaskRepository } from './todo-task.repository.interface.js';
 
 export interface RepositoryContext {
   salesOrders: ISalesOrderRepository;
@@ -23,6 +29,12 @@ export interface RepositoryContext {
   products: IProductRepository;
   auditLogs: IAuditLogRepository;
   masterTables: IMasterTableRepository;
+  options: IOptionRepository;
+  orderStatusNotes: IOrderStatusNoteRepository;
+  quotations: IQuotationRepository;
+  orderManagement: IOrderManagementRepository;
+  paymentImports: IPaymentImportRepository;
+  todoTasks: ITodoTaskRepository;
 }
 
 /**

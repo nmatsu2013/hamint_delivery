@@ -1,4 +1,3 @@
-import { useNavigate } from 'react-router-dom';
 import { StatusPill } from '../../../components/elements/StatusPill';
 import { EmptyState } from '../../../components/elements/StateViews';
 import { DESIGN_TOKENS } from '../../../lib/designTokens';
@@ -19,8 +18,13 @@ function progressOf(status: string): number {
   return PROGRESS_BY_STATUS[status] ?? 1;
 }
 
-export function SalesOrdersTable({ items }: { items: SalesOrderSummary[] }) {
-  const navigate = useNavigate();
+export function SalesOrdersTable({
+  items,
+  onOpen,
+}: {
+  items: SalesOrderSummary[];
+  onOpen: (orderId: string) => void;
+}) {
   if (items.length === 0) {
     return <EmptyState label="条件に一致する受注がありません" />;
   }
@@ -39,7 +43,7 @@ export function SalesOrdersTable({ items }: { items: SalesOrderSummary[] }) {
             <th className="align-right">数量</th>
             <th className="align-right">金額（税抜）</th>
             <th>希望納期</th>
-            <th>入金</th>
+            <th>請求状態</th>
             <th>
               <span style={{ position: 'absolute', left: -9999 }}>操作</span>
             </th>
@@ -115,9 +119,10 @@ export function SalesOrdersTable({ items }: { items: SalesOrderSummary[] }) {
                   <button
                     type="button"
                     className="btn-open"
-                    onClick={() => navigate(`/orders/${item.id}`)}
+                    onClick={() => onOpen(item.id)}
+                    aria-haspopup="dialog"
                   >
-                    開く ↗
+                    開く
                   </button>
                 </td>
               </tr>

@@ -19,6 +19,7 @@ import type {
 const actor: Actor = {
   id: '33333333-3333-4333-8333-333333333333',
   userId: 'hamint_user',
+  role: 'admin',
 };
 
 function makeLine(overrides: Partial<SalesOrderLineEntity> = {}): SalesOrderLineEntity {
@@ -30,6 +31,10 @@ function makeLine(overrides: Partial<SalesOrderLineEntity> = {}): SalesOrderLine
     productCode: 'P001',
     quantity: 5,
     unitPrice: 100,
+    orderUnit: null,
+    pieceQty: null,
+    productNote: null,
+    stockCheckStatus: null,
     currency: 'JPY',
     lineStatus: '入荷済',
     shippedQuantity: 0,
@@ -50,6 +55,10 @@ function makeOrder(lines: SalesOrderLineEntity[]): SalesOrderEntity {
     totalAmount: 500,
     currency: 'JPY',
     note: null,
+    salesRep: null,
+    orderChannel: null,
+    dealType: null,
+    billingNote: null,
     isActive: true,
     lines,
     createdAt: '2026-11-24T00:00:00Z',
@@ -90,6 +99,9 @@ function makeShipment(): ShipmentEntity {
     blAwbNo: null,
     etd: null,
     eta: null,
+    carrierBookedDate: null,
+    scheduledDeliveryDate: null,
+    note: null,
     isActive: true,
     lines: [],
     createdAt: '2026-11-25T00:00:00Z',
@@ -226,5 +238,182 @@ describe('ShipmentService.shipDomesticOrder (UC-06)', () => {
   it('使用可以外のロットは拒否する', async () => {
     const { service } = makeService({ lot: makeLot({ status: '保留' }) });
     await expect(service.shipDomesticOrder(input, actor)).rejects.toThrow('「使用可」ではない');
+  });
+
+  it('直送の登録で direction=direct と 3 つのID が入り、発送日ありで受注明細が輸送中になる', async () => {
+    let savedShipment: ShipmentEntity | null = null;
+    const updateLineStatus = vi.fn().mockResolvedValue(undefined);
+    const updateStatus = vi.fn().mockResolvedValue(undefined);
+    const order = makeOrder([makeLine({ id: 'line-1', lineStatus: '発注済' })]);
+
+    const repos = {
+      purchaseOrders: {
+        findById: vi.fn().mockResolvedValue({
+          id: 'po-1',
+          poNo: 'po261127-01',
+          supplierId: 'sup-1',
+          orderedDate: '2026-11-27',
+          promisedDate: null,
+          currency: 'USD',
+          totalAmount: 100,
+          status: '発注済',
+          note: null,
+          boxStatus: null,
+          packingListStatus: null,
+          payoneerSubmittedDate: null,
+          isActive: true,
+          lines: [{ id: 'po-line-1', salesOrderLineId: 'line-1', quantity: 5 }],
+          createdAt: '',
+          updatedAt: '',
+        }),
+      },
+      salesOrders: {
+        findById: vi.fn().mockResolvedValue(order),
+        findLinesByIds: vi.fn().mockResolvedValue(order.lines),
+        findLinesByOrderId: vi.fn().mockResolvedValue(order.lines),
+        findOrderIdsByLineIds: vi.fn().mockResolvedValue(['order-1']),
+        updateLineStatus,
+        updateStatus,
+      },
+      shipments: {
+        findDirectByPurchaseOrderId: vi.fn().mockResolvedValue(null),
+        generateShipmentNo: vi.fn().mockResolvedValue('dr261127-01'),
+        save: vi.fn(async (shipment: ShipmentEntity) => {
+          savedShipment = shipment;
+        }),
+        findById: vi.fn(async () => savedShipment),
+      },
+      options: {
+        exists: vi.fn().mockResolvedValue(true),
+      },
+    } as unknown as RepositoryContext;
+
+    const service = new ShipmentService({ repos, run: async (work) => work(repos) });
+    const result = await service.registerDirectShipment(
+      {
+        purchaseOrderId: 'po-1',
+        salesOrderId: 'order-1',
+        carrier: 'DHL',
+        blAwbNo: 'AWB-001',
+        shippedDate: '2026-11-27',
+      },
+      actor,
+    );
+
+    expect(result.direction).toBe('direct');
+    expect(result.salesOrderId).toBe('order-1');
+    expect(result.shipToId).toBe('ship-to-1');
+    expect(result.purchaseOrderId).toBe('po-1');
+    expect(result.status).toBe('発送済');
+    expect(updateLineStatus).toHaveBeenCalledWith('line-1', '輸送中', actor.id);
+  });
+
+  it('直送は同じ発注で2回登録すると既存を返す（冪等）', async () => {
+    const existing = { ...makeShipment(), direction: 'direct' as const, purchaseOrderId: 'po-1' };
+    const save = vi.fn();
+    const order = makeOrder([makeLine({ id: 'line-1', lineStatus: '発注済' })]);
+    const repos = {
+      purchaseOrders: {
+        findById: vi.fn().mockResolvedValue({
+          id: 'po-1',
+          lines: [{ id: 'po-line-1', salesOrderLineId: 'line-1', quantity: 5 }],
+        }),
+      },
+      salesOrders: { findById: vi.fn().mockResolvedValue(order) },
+      shipments: {
+        findDirectByPurchaseOrderId: vi.fn().mockResolvedValue(existing),
+        save,
+      },
+    } as unknown as RepositoryContext;
+
+    const service = new ShipmentService({ repos, run: async (work) => work(repos) });
+    const result = await service.registerDirectShipment(
+      { purchaseOrderId: 'po-1', salesOrderId: 'order-1', carrier: 'DHL' },
+      actor,
+    );
+    expect(result).toBe(existing);
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('直送登録で発注と受注が一致しない場合はエラー', async () => {
+    const order = makeOrder([makeLine({ id: 'other-line' })]);
+    const repos = {
+      purchaseOrders: {
+        findById: vi.fn().mockResolvedValue({
+          id: 'po-1',
+          lines: [{ id: 'po-line-1', salesOrderLineId: 'line-1', quantity: 5 }],
+        }),
+      },
+      salesOrders: { findById: vi.fn().mockResolvedValue(order) },
+    } as unknown as RepositoryContext;
+
+    const service = new ShipmentService({ repos, run: async (work) => work(repos) });
+    await expect(
+      service.registerDirectShipment(
+        { purchaseOrderId: 'po-1', salesOrderId: 'order-1', carrier: 'DHL' },
+        actor,
+      ),
+    ).rejects.toThrow('発注と受注の組み合わせが一致しません');
+  });
+
+  it('直送登録で輸送業者が選択肢に無い場合はエラー', async () => {
+    const order = makeOrder([makeLine({ id: 'line-1' })]);
+    const repos = {
+      purchaseOrders: {
+        findById: vi.fn().mockResolvedValue({
+          id: 'po-1',
+          lines: [{ id: 'po-line-1', salesOrderLineId: 'line-1', quantity: 5 }],
+        }),
+      },
+      salesOrders: { findById: vi.fn().mockResolvedValue(order) },
+      shipments: { findDirectByPurchaseOrderId: vi.fn().mockResolvedValue(null) },
+      options: { exists: vi.fn().mockResolvedValue(false) },
+    } as unknown as RepositoryContext;
+
+    const service = new ShipmentService({ repos, run: async (work) => work(repos) });
+    await expect(
+      service.registerDirectShipment(
+        { purchaseOrderId: 'po-1', salesOrderId: 'order-1', carrier: 'UNKNOWN' },
+        actor,
+      ),
+    ).rejects.toThrow('輸送業者の値が選択肢にありません');
+  });
+
+  it('直送の納品で受注明細が出荷済になる', async () => {
+    const directShipment: ShipmentEntity = {
+      ...makeShipment(),
+      direction: 'direct',
+      purchaseOrderId: 'po-1',
+      salesOrderId: 'order-1',
+      deliveredDate: null,
+    };
+    const updateLineStatus = vi.fn().mockResolvedValue(undefined);
+    const order = makeOrder([makeLine({ id: 'line-1', lineStatus: '輸送中' })]);
+    const repos = {
+      shipments: {
+        findById: vi.fn().mockResolvedValue(directShipment),
+        markDelivered: vi.fn().mockResolvedValue(undefined),
+      },
+      purchaseOrders: {
+        findById: vi.fn().mockResolvedValue({
+          id: 'po-1',
+          lines: [{ id: 'po-line-1', salesOrderLineId: 'line-1', quantity: 5 }],
+        }),
+      },
+      salesOrders: {
+        findLinesByOrderId: vi.fn().mockResolvedValue(order.lines),
+        findLinesByIds: vi.fn().mockResolvedValue(order.lines),
+        findOrderIdsByLineIds: vi.fn().mockResolvedValue(['order-1']),
+        updateLineStatus,
+        updateStatus: vi.fn().mockResolvedValue(undefined),
+      },
+      invoices: {
+        findBySalesOrderId: vi.fn().mockResolvedValue([]),
+      },
+    } as unknown as RepositoryContext;
+
+    const service = new ShipmentService({ repos, run: async (work) => work(repos) });
+    await service.markDelivered('shipment-1', '2026-11-28', actor);
+    expect(updateLineStatus).toHaveBeenCalledWith('line-1', '出荷済', actor.id);
   });
 });

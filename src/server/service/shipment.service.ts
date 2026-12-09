@@ -5,11 +5,14 @@ import {
 } from '../domain/errors/domain.error.js';
 import type { Actor } from '../domain/entities/actor.entity.js';
 import type {
+  CreateDirectShipmentInput,
   CreateDomesticShipmentInput,
   CreateInternationalShipmentInput,
   DomesticShipmentResult,
   ShipmentEntity,
   ShipmentLineEntity,
+  UpdateShipmentInput,
+  UpdateShipmentRecord,
 } from '../domain/entities/shipment.entity.js';
 import {
   SALES_ORDER_LINE_STATUS,
@@ -17,10 +20,53 @@ import {
   SHIPMENT_STATUS,
 } from '../domain/entities/status.js';
 import { normalizeShipmentDirection } from '../domain/entities/status-mapper.js';
-import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
+import type {
+  IUnitOfWork,
+  RepositoryContext,
+} from '../domain/repositories/unit-of-work.interface.js';
 import { clampPageSize, parseOffset } from '../config/constants.js';
 import { dateStringToUtcDate, isValidDateString, todayInTokyo } from '../config/date.js';
-import { ensureFound, ensurePositiveInteger, syncSalesOrderStatus } from './service-support.js';
+import {
+  completeOrderIfPaidAndDelivered,
+  ensureFound,
+  ensureOptionalDate,
+  ensurePositiveInteger,
+  normalizeOptionValue,
+  normalizeText,
+  syncSalesOrderStatus,
+  updateSalesOrderLinesStatus,
+} from './service-support.js';
+
+/**
+ * 輸送にひもづく受注明細 ID を返す。
+ * - 発注にひもづく輸送（国際輸送・直送）：発注明細の salesOrderLineId。直送では輸送の受注の明細に限る。
+ * - 国内配送：輸送明細の salesOrderLineId。
+ */
+async function findLinkedSalesOrderLineIds(
+  repos: RepositoryContext,
+  shipment: ShipmentEntity,
+): Promise<string[]> {
+  if (!shipment.purchaseOrderId) {
+    return shipment.lines
+      .map((line) => line.salesOrderLineId)
+      .filter((id): id is string => Boolean(id));
+  }
+  const po = await repos.purchaseOrders.findById(shipment.purchaseOrderId);
+  if (!po) {
+    return [];
+  }
+  const ids = po.lines
+    .map((line) => line.salesOrderLineId)
+    .filter((id): id is string => Boolean(id));
+  if (!shipment.salesOrderId) {
+    return ids;
+  }
+  // TODO: 1 つの発注に別の受注の明細が混ざっている場合、直送ではこの受注の明細だけを進める（仕様に記載なし）。
+  const orderLineIds = new Set(
+    (await repos.salesOrders.findLinesByOrderId(shipment.salesOrderId)).map((line) => line.id),
+  );
+  return ids.filter((id) => orderLineIds.has(id));
+}
 
 export interface ShipmentListQuery {
   direction?: string;
@@ -41,6 +87,21 @@ export class ShipmentService {
 
   async getDetail(id: string): Promise<ShipmentEntity> {
     return ensureFound(await this.uow.repos.shipments.findById(id), '配送', id);
+  }
+
+  async listSchedule(query: { customerId: string; dateFrom: string; dateTo: string }) {
+    if (!isValidDateString(query.dateFrom) || !isValidDateString(query.dateTo)) {
+      throw new ValidationError('配送スケジュールの日付形式が不正です');
+    }
+    if (query.dateFrom > query.dateTo) {
+      throw new ValidationError('配送スケジュールの期間が不正です');
+    }
+    const items = await this.uow.repos.shipments.listSchedules(
+      query.customerId,
+      query.dateFrom,
+      query.dateTo,
+    );
+    return { items, customerId: query.customerId, dateFrom: query.dateFrom, dateTo: query.dateTo };
   }
 
   /** UC-04: 国際輸送の発送登録。同じ発注に対しては冪等に既存を返す。 */
@@ -84,6 +145,9 @@ export class ShipmentService {
         blAwbNo: input.blAwbNo,
         etd: input.etd ?? null,
         eta: input.eta ?? null,
+        carrierBookedDate: null,
+        scheduledDeliveryDate: null,
+        note: null,
         isActive: true,
         lines: [],
         createdAt: new Date().toISOString(),
@@ -230,6 +294,9 @@ export class ShipmentService {
         blAwbNo: null,
         etd: null,
         eta: null,
+        carrierBookedDate: null,
+        scheduledDeliveryDate: null,
+        note: null,
         isActive: true,
         lines,
         createdAt: new Date().toISOString(),
@@ -271,6 +338,175 @@ export class ShipmentService {
     }, actor);
   }
 
+  /** 直送（韓国メーカー → クリニックへ国際宅配）の登録。同じ発注に対しては冪等に既存を返す。 */
+  async registerDirectShipment(
+    input: CreateDirectShipmentInput,
+    actor: Actor,
+  ): Promise<ShipmentEntity> {
+    ensureOptionalDate(input.carrierBookedDate, '輸送業者予約日');
+    ensureOptionalDate(input.etd, '発送予定日');
+    ensureOptionalDate(input.shippedDate, '発送日');
+    ensureOptionalDate(input.scheduledDeliveryDate, '配達予定日');
+    if (!input.carrier?.trim()) {
+      throw new ValidationError('輸送業者は必須です');
+    }
+
+    return this.uow.run(async (repos) => {
+      const po = ensureFound(
+        await repos.purchaseOrders.findById(input.purchaseOrderId),
+        '発注',
+        input.purchaseOrderId,
+      );
+      const order = ensureFound(
+        await repos.salesOrders.findById(input.salesOrderId),
+        '受注',
+        input.salesOrderId,
+      );
+      const orderLineIds = new Set(order.lines.map((line) => line.id));
+      const linkedSalesOrderLineIds = po.lines
+        .map((line) => line.salesOrderLineId)
+        .filter((lineId): lineId is string => Boolean(lineId) && orderLineIds.has(lineId!));
+      if (linkedSalesOrderLineIds.length === 0) {
+        throw new ValidationError('発注と受注の組み合わせが一致しません', {
+          purchaseOrderId: po.id,
+          salesOrderId: order.id,
+        });
+      }
+
+      const existing = await repos.shipments.findDirectByPurchaseOrderId(po.id);
+      if (existing) {
+        return existing;
+      }
+
+      const carrier = await normalizeOptionValue(repos, 'carrier', input.carrier, '輸送業者');
+      if (!carrier) {
+        throw new ValidationError('輸送業者は必須です');
+      }
+      const blAwbNo = normalizeText(input.blAwbNo) ?? null;
+      const shippedDate = input.shippedDate ?? null;
+      const numberingDate =
+        shippedDate ?? input.etd ?? input.carrierBookedDate ?? todayInTokyo();
+
+      const shipmentId = randomUUID();
+      const shipment: ShipmentEntity = {
+        id: shipmentId,
+        shipmentNo: await repos.shipments.generateShipmentNo(
+          SHIPMENT_DIRECTION.DIRECT,
+          dateStringToUtcDate(numberingDate),
+        ),
+        direction: SHIPMENT_DIRECTION.DIRECT,
+        salesOrderId: order.id,
+        shipToId: order.shipToId,
+        purchaseOrderId: po.id,
+        shippedDate,
+        carrier,
+        trackingNo: blAwbNo,
+        deliveredDate: null,
+        status: shippedDate ? SHIPMENT_STATUS.SHIPPED : SHIPMENT_STATUS.PREPARING,
+        transportMode: null,
+        blAwbNo,
+        etd: input.etd ?? null,
+        eta: null,
+        carrierBookedDate: input.carrierBookedDate ?? null,
+        scheduledDeliveryDate: input.scheduledDeliveryDate ?? null,
+        note: normalizeText(input.note) ?? null,
+        isActive: true,
+        lines: [],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      // DB 制約 shipment_lines_one_source のため、明細は発注明細ごとに作り salesOrderLineId は入れない。
+      const lines: ShipmentLineEntity[] = po.lines.map((line) => ({
+        id: randomUUID(),
+        shipmentId,
+        salesOrderLineId: null,
+        purchaseOrderLineId: line.id,
+        lotId: null,
+        quantity: line.quantity,
+        isActive: true,
+      }));
+      await repos.shipments.save(shipment, lines);
+
+      if (shippedDate) {
+        await updateSalesOrderLinesStatus(
+          repos,
+          linkedSalesOrderLineIds,
+          SALES_ORDER_LINE_STATUS.IN_TRANSIT,
+          actor.id,
+        );
+      }
+      return ensureFound(await repos.shipments.findById(shipmentId), '配送', shipmentId);
+    }, actor);
+  }
+
+  /** 輸送情報の部分更新（undefined は変更しない、null は空にする）。 */
+  async updateShipment(
+    id: string,
+    input: UpdateShipmentInput,
+    actor: Actor,
+  ): Promise<ShipmentEntity> {
+    ensureOptionalDate(input.carrierBookedDate, '輸送業者予約日');
+    ensureOptionalDate(input.etd, '発送予定日');
+    ensureOptionalDate(input.shippedDate, '発送日');
+    ensureOptionalDate(input.scheduledDeliveryDate, '配達予定日');
+
+    return this.uow.run(async (repos) => {
+      const shipment = ensureFound(await repos.shipments.findById(id), '配送', id);
+      const record: UpdateShipmentRecord = {
+        carrierBookedDate: input.carrierBookedDate,
+        etd: input.etd,
+        shippedDate: input.shippedDate,
+        scheduledDeliveryDate: input.scheduledDeliveryDate,
+        note: normalizeText(input.note),
+      };
+
+      if (input.carrier !== undefined) {
+        if (shipment.direction === SHIPMENT_DIRECTION.DIRECT) {
+          const carrier = await normalizeOptionValue(repos, 'carrier', input.carrier, '輸送業者');
+          if (!carrier) {
+            throw new ValidationError('直送では輸送業者は必須です');
+          }
+          record.carrier = carrier;
+        } else {
+          // 国内配送の業者（ヤマト運輸など）は選択肢に無いため、直送以外は自由入力のまま保存する。
+          record.carrier = normalizeText(input.carrier);
+        }
+      }
+
+      if (input.blAwbNo !== undefined) {
+        const blAwbNo = normalizeText(input.blAwbNo);
+        record.blAwbNo = blAwbNo;
+        if (shipment.direction !== SHIPMENT_DIRECTION.DOMESTIC) {
+          // 国際輸送・直送では登録時と同じく追跡番号 = AWB 番号
+          record.trackingNo = blAwbNo;
+        }
+      }
+
+      const becameShipped =
+        input.shippedDate !== undefined &&
+        input.shippedDate !== null &&
+        shipment.shippedDate === null &&
+        shipment.status === SHIPMENT_STATUS.PREPARING;
+      if (becameShipped) {
+        record.status = SHIPMENT_STATUS.SHIPPED;
+      }
+      // TODO: 発送日を空に戻した場合の状態（発送済 → 準備中）の扱いは仕様に記載なし。状態は変更しない。
+
+      await repos.shipments.update(id, record, actor.id);
+
+      if (becameShipped) {
+        const lineIds = await findLinkedSalesOrderLineIds(repos, shipment);
+        await updateSalesOrderLinesStatus(
+          repos,
+          lineIds,
+          SALES_ORDER_LINE_STATUS.IN_TRANSIT,
+          actor.id,
+        );
+      }
+      return ensureFound(await repos.shipments.findById(id), '配送', id);
+    }, actor);
+  }
+
   /** 納品日の記録 */
   async markDelivered(id: string, deliveredDate: string, actor: Actor): Promise<ShipmentEntity> {
     if (!isValidDateString(deliveredDate)) {
@@ -282,6 +518,19 @@ export class ShipmentService {
         return shipment;
       }
       await repos.shipments.markDelivered(id, deliveredDate, actor.id);
+
+      if (shipment.direction === SHIPMENT_DIRECTION.DIRECT) {
+        const lineIds = await findLinkedSalesOrderLineIds(repos, shipment);
+        await updateSalesOrderLinesStatus(
+          repos,
+          lineIds,
+          SALES_ORDER_LINE_STATUS.SHIPPED,
+          actor.id,
+        );
+      }
+      if (shipment.salesOrderId) {
+        await completeOrderIfPaidAndDelivered(repos, shipment.salesOrderId, actor.id);
+      }
       return ensureFound(await repos.shipments.findById(id), '配送', id);
     }, actor);
   }

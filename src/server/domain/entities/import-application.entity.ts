@@ -23,6 +23,14 @@ export interface ImportApplicationEntity {
   customsBroker: string | null;
   importPermitDate: string | null;
   declarationNo: string | null;
+  mhlwApplicationNo: string | null;
+  carrierSubmittedDate: string | null;
+  awbNo: string | null;
+  mhlwStatus: string;
+  permitReturnedDate: string | null;
+  mhlwNote: string | null;
+  customsStatus: string;
+  customsNote: string | null;
   taxableValue: number | null;
   dutyTotal: number | null;
   importConsumptionTax: number | null;
@@ -42,16 +50,28 @@ export interface CreateImportApplicationInput {
   assigneeId?: string;
   note?: string;
   customsBroker?: string;
+  mhlwApplicationNo?: string;
+  carrierSubmittedDate?: string;
+  awbNo?: string;
   documents?: Array<{ documentName: string; filePath?: string; submittedDate?: string }>;
 }
 
 export interface UpdateImportApplicationStatusInput {
-  status: string;
+  status?: string;
+  mhlwStatus?: string;
+  appliedDate?: string;
+  permitReturnedDate?: string;
+  mhlwNote?: string;
+  customsStatus?: string;
+  customsNote?: string;
   confirmedDate?: string;
   note?: string;
   customsBroker?: string;
   importPermitDate?: string;
   declarationNo?: string;
+  mhlwApplicationNo?: string;
+  carrierSubmittedDate?: string;
+  awbNo?: string;
   taxableValue?: number;
   dutyTotal?: number;
   importConsumptionTax?: number;

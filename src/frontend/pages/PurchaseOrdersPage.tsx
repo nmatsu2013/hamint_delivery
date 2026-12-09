@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '../components/elements/PageHeader';
+import { OptionSelect } from '../components/elements/OptionSelect';
 import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/StateViews';
 import {
   createPurchaseOrdersFromSo,
   getPurchaseOrders,
+  updatePurchaseOrderManagement,
 } from '../features/purchaseOrders/api/purchaseOrdersApi';
 import { PurchaseOrdersTable } from '../features/purchaseOrders/components/PurchaseOrdersTable';
 import { getSalesOrderDetail, getSalesOrders } from '../features/salesOrders/api/salesOrdersApi';
 import { formatCurrency, formatNumber } from '../lib/format';
+import type { PurchaseOrderSummary } from '../types/api';
 
 export function PurchaseOrdersPage() {
   const queryClient = useQueryClient();
@@ -21,6 +24,12 @@ export function PurchaseOrdersPage() {
   const [note, setNote] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+
+  // 梱包情報編集ステート
+  const [editingPo, setEditingPo] = useState<PurchaseOrderSummary | null>(null);
+  const [boxStatus, setBoxStatus] = useState<string | null>(null);
+  const [packingListStatus, setPackingListStatus] = useState<string | null>(null);
+  const [payoneerSubmittedDate, setPayoneerSubmittedDate] = useState('');
 
   const poQuery = useQuery({ queryKey: ['purchase-orders'], queryFn: () => getPurchaseOrders() });
   const ordersQuery = useQuery({
@@ -45,7 +54,7 @@ export function PurchaseOrdersPage() {
   const createMutation = useMutation({
     mutationFn: createPurchaseOrdersFromSo,
     onSuccess: (result) => {
-      setMessage(`発注を作成しました：${result.items.map((po) => po.poNo).join(', ')}`);
+      setMessage(`追加しました：${result.items.map((po) => po.poNo).join(', ')}`);
       setError(null);
       setSelectedLineIds([]);
       void queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
@@ -55,6 +64,34 @@ export function PurchaseOrdersPage() {
     },
     onError: (caught) => setError(caught),
   });
+
+  const managementMutation = useMutation({
+    mutationFn: () => {
+      if (!editingPo) throw new Error('発注が選択されていません');
+      return updatePurchaseOrderManagement(editingPo.id, {
+        boxStatus,
+        packingListStatus,
+        payoneerSubmittedDate: payoneerSubmittedDate || null,
+      });
+    },
+    onSuccess: (updated) => {
+      setMessage(`発注 ${updated.poNo} の梱包情報を更新しました`);
+      setError(null);
+      setEditingPo(null);
+      void queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['sales-order-detail'] });
+    },
+    onError: (caught) => setError(caught),
+  });
+
+  const startEditManagement = (po: PurchaseOrderSummary) => {
+    setEditingPo(po);
+    setBoxStatus(po.boxStatus);
+    setPackingListStatus(po.packingListStatus);
+    setPayoneerSubmittedDate(po.payoneerSubmittedDate ?? '');
+    setMessage(null);
+    setError(null);
+  };
 
   const selectedOrderLines = useMemo(
     () => (orderDetailQuery.data?.order.lines ?? []).filter((line) => line.lineStatus === '受付'),
@@ -90,7 +127,11 @@ export function PurchaseOrdersPage() {
         showDate={false}
       />
 
-      {message ? <SuccessAlert message={message} /> : null}
+      <div className="alert alert-info" role="note">
+        発注を登録するには、受注明細から「発注を作成・確認」をクリックしてください。
+      </div>
+
+      {message ? <SuccessAlert message={message} onDismiss={() => setMessage(null)} /> : null}
       {error ? <ErrorAlert error={error} /> : null}
       {createMutation.isError ? <ErrorAlert error={createMutation.error} /> : null}
 
@@ -201,9 +242,6 @@ export function PurchaseOrdersPage() {
             <h2 className="card-title">発注一覧</h2>
             <p className="card-subtitle">仕入先ごとにまとめた発注の状況です</p>
           </div>
-          <Link className="btn btn-secondary btn-sm" to="/warehouse">
-            入庫・検品へ
-          </Link>
         </div>
         {poQuery.isLoading ? <LoadingState /> : null}
         {poQuery.isError ? (
@@ -212,9 +250,57 @@ export function PurchaseOrdersPage() {
           </div>
         ) : null}
         {poQuery.data ? (
-          <PurchaseOrdersTable items={poQuery.data.items} showAmount />
+          <PurchaseOrdersTable
+            items={poQuery.data.items}
+            showAmount
+            onEdit={startEditManagement}
+          />
         ) : null}
       </section>
+
+      {editingPo ? (
+        <div className="app-modal-backdrop" role="presentation" onMouseDown={(event)=>{if(event.target===event.currentTarget)setEditingPo(null)}}>
+        <section className="app-modal" role="dialog" aria-modal="true" aria-labelledby="packing-title">
+          <div className="app-modal-header">
+            <h2 className="section-title" style={{ marginBottom: 0 }}>
+              <span id="packing-title">発注 {editingPo.poNo} の梱包情報編集</span>
+            </h2>
+            <button
+              type="button"
+              className="app-modal-close"
+              onClick={() => setEditingPo(null)}
+              aria-label="閉じる"
+            >
+              ×
+            </button>
+          </div>
+          <div className="form-grid">
+            <div className="field">
+              <label>箱</label>
+              <OptionSelect listKey="presence" value={boxStatus} onChange={setBoxStatus} />
+            </div>
+            <div className="field">
+              <label>PL</label>
+              <OptionSelect
+                listKey="presence"
+                value={packingListStatus}
+                onChange={setPackingListStatus}
+              />
+            </div>
+          </div>
+          <div className="app-modal-actions">
+            <button type="button" className="btn btn-secondary" onClick={()=>setEditingPo(null)}>キャンセル</button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={managementMutation.isPending}
+              onClick={() => managementMutation.mutate()}
+            >
+              {managementMutation.isPending ? '保存中…' : '梱包情報を保存'}
+            </button>
+          </div>
+        </section></div>
+      ) : null}
     </main>
   );
 }

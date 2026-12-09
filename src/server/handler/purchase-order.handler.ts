@@ -6,6 +6,7 @@ import { PurchaseOrderListQuerySchema } from './dto/query.schemas.js';
 import {
   CreatePurchaseOrdersFromSoSchema,
   InspectAndReceiveSchema,
+  UpdatePurchaseOrderManagementSchema,
 } from './dto/request.schemas.js';
 import { ValidationError } from '../domain/errors/domain.error.js';
 
@@ -21,6 +22,13 @@ export function createPurchaseOrderRoutes(services: Services): Hono<AppEnv> {
   routes.get('/:id', async (c) => {
     const id = requireUuid(c.req.param('id'), '発注');
     const result = await services.purchaseOrders.getDetail(id);
+    return c.json(result);
+  });
+
+  routes.patch('/:id/management', async (c) => {
+    const id = requireUuid(c.req.param('id'), '発注');
+    const body = await parseJson(c, UpdatePurchaseOrderManagementSchema);
+    const result = await services.purchaseOrders.updateManagement(id, body, c.get('actor'));
     return c.json(result);
   });
 

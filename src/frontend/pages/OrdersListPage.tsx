@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { ErrorAlert, LoadingState } from '../components/elements/StateViews';
+import { Link, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/StateViews';
+import { CsvTransferButtons } from '../components/CsvTransferButtons';
+import { AiOrderPanel } from '../features/aiOrder/components/AiOrderPanel';
 import { KpiCards } from '../features/salesOrders/components/KpiCards';
 import {
   OrderFilterControl,
@@ -8,8 +11,10 @@ import {
 } from '../features/salesOrders/components/OrderFilterControl';
 import { SearchInput } from '../features/salesOrders/components/SearchInput';
 import { SalesOrdersTable } from '../features/salesOrders/components/SalesOrdersTable';
-import { getDashboardKpis, getSalesOrders } from '../features/salesOrders/api/salesOrdersApi';
+import { OrderDetailPage } from './OrderDetailPage';
+import { createSalesOrder, getDashboardKpis, getSalesOrderDetail, getSalesOrders } from '../features/salesOrders/api/salesOrdersApi';
 import { currentDateString, formatDateWithWeekday } from '../lib/format';
+import { downloadCsv, required, type CsvRow } from '../lib/csv';
 
 const PAGE_SIZE = 50;
 const EMPTY_FILTERS: OrderFilters = {
@@ -23,11 +28,36 @@ const EMPTY_FILTERS: OrderFilters = {
 };
 
 export function OrdersListPage() {
+  const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const aiOpen = searchParams.get('ai') === '1';
+  const closeAiPanel = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('ai');
+    setSearchParams(next, { replace: true });
+  };
   const [filterInputs, setFilterInputs] = useState<OrderFilters>(EMPTY_FILTERS);
   const [filters, setFilters] = useState<OrderFilters>(EMPTY_FILTERS);
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
+  const [transferMessage,setTransferMessage]=useState('');
+  const [transferError,setTransferError]=useState<unknown>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedOrderId) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSelectedOrderId(null);
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [selectedOrderId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -72,47 +102,17 @@ export function OrdersListPage() {
     businessDate: currentDateString(),
   };
 
-  const exportCsv = () => {
-    const header = [
-      '受注日',
-      '状態',
-      '受注番号',
-      '顧客',
-      '配送先',
-      '主な製品',
-      '明細数',
-      '数量',
-      '金額（税抜）',
-      '希望納期',
-      '入金状況',
-    ];
-    const rows = items.map((item) => [
-      item.orderDate,
-      item.status,
-      item.orderNo,
-      item.customerName,
-      item.shipToName,
-      item.mainProductName,
-      String(item.lineCount),
-      String(item.quantity),
-      String(item.totalAmount),
-      item.requestedDate ?? '',
-      item.paymentStatus,
-    ]);
-    const csv = [header, ...rows]
-      .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-      .join('\r\n');
-    const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `sales-orders-${new Date().toISOString().slice(0, 10)}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+  const exportCsv = async () => {
+    const exportItems=(await getSalesOrders({...filters,search:search||undefined,limit:200,offset:0})).items;
+    const details=await Promise.all(exportItems.map(item=>getSalesOrderDetail(item.id)));
+    const rows=details.flatMap(({order})=>order.lines.map(line=>({import_key:order.orderNo,customer_id:order.customerId,ship_to_id:order.shipToId,requested_date:order.requestedDate??'',note:order.note??'',sales_rep:order.salesRep??'',order_channel:order.orderChannel??'',deal_type:order.dealType??'',billing_note:order.billingNote??'',product_id:line.productId,quantity:line.quantity,order_unit:line.orderUnit??'',piece_qty:line.pieceQty??'',product_note:line.productNote??''})));
+    downloadCsv(`sales-orders-${currentDateString()}.csv`,['import_key','customer_id','ship_to_id','requested_date','note','sales_rep','order_channel','deal_type','billing_note','product_id','quantity','order_unit','piece_qty','product_note'],rows);
   };
+  const importCsv=async(rows:CsvRow[])=>{const groups=new Map<string,CsvRow[]>();rows.forEach((row,index)=>{const key=required(row,'import_key',index+2);groups.set(key,[...(groups.get(key)??[]),row])});for(const groupRows of groups.values()){const first=groupRows[0];await createSalesOrder({customerId:required(first,'customer_id',2),shipToId:required(first,'ship_to_id',2),requestedDate:first.requested_date||undefined,note:first.note||undefined,salesRep:first.sales_rep||null,orderChannel:first.order_channel||null,dealType:first.deal_type||null,billingNote:first.billing_note||null,lines:groupRows.map((row,index)=>({productId:required(row,'product_id',index+2),quantity:Number(required(row,'quantity',index+2)),orderUnit:row.order_unit||null,pieceQty:row.piece_qty?Number(row.piece_qty):null,productNote:row.product_note||null}))})}await queryClient.invalidateQueries({queryKey:['sales-orders']});await queryClient.invalidateQueries({queryKey:['dashboard-kpis']})};
 
   return (
-    <main className="page orders-page">
+    <div className="orders-ai-workspace" data-ai-open={aiOpen}>
+      <main className="page orders-page orders-list-pane">
       <div className="orders-page-header">
         <div>
           <h1 className="orders-title">受注管理 一覧</h1>
@@ -125,6 +125,7 @@ export function OrdersListPage() {
       </div>
 
       {kpiQuery.isError ? <ErrorAlert error={kpiQuery.error} /> : null}
+      {transferMessage?<SuccessAlert message={transferMessage} onDismiss={()=>setTransferMessage('')}/>:null}{transferError?<ErrorAlert error={transferError}/>:null}
 
       <section className="orders-panel">
         <div className="orders-toolbar">
@@ -141,9 +142,10 @@ export function OrdersListPage() {
           />
           <div className="orders-tools">
             <SearchInput value={searchInput} onChange={setSearchInput} />
-            <button type="button" className="btn-csv" onClick={exportCsv}>
-              CSV出力
-            </button>
+            <CsvTransferButtons onExport={exportCsv} onImport={importCsv} onMessage={(message,error)=>{setTransferMessage(message);setTransferError(error??null)}}/>
+            <Link to="/orders/new" className="btn btn-primary btn-sm">
+              ＋ 新規受注
+            </Link>
           </div>
         </div>
 
@@ -153,7 +155,7 @@ export function OrdersListPage() {
             <ErrorAlert error={ordersQuery.error} />
           </div>
         ) : null}
-        {ordersQuery.data ? <SalesOrdersTable items={items} /> : null}
+        {ordersQuery.data ? <SalesOrdersTable items={items} onOpen={setSelectedOrderId} /> : null}
 
         <div className="orders-footer">
           <span>
@@ -182,6 +184,25 @@ export function OrdersListPage() {
           </div>
         </div>
       </section>
-    </main>
+      </main>
+      {aiOpen ? <AiOrderPanel onClose={closeAiPanel} /> : null}
+      {selectedOrderId ? (
+        <div
+          className="order-detail-drawer-overlay"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setSelectedOrderId(null);
+          }}
+        >
+          <aside className="order-detail-drawer" role="dialog" aria-modal="true" aria-label="受注明細">
+            <OrderDetailPage
+              orderId={selectedOrderId}
+              embedded
+              onClose={() => setSelectedOrderId(null)}
+            />
+          </aside>
+        </div>
+      ) : null}
+    </div>
   );
 }

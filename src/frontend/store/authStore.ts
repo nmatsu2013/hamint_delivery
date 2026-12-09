@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Actor } from '../types/api';
 import { setAuthToken } from '../lib/apiClient';
+import { writeAiOrderSessionId } from '../features/aiOrder/store/aiOrderStore';
 
 interface AuthState {
   token: string | null;
@@ -23,6 +24,8 @@ export const useAuthStore = create<AuthState>()(
       setActor: (actor) => set({ actor }),
       logout: () => {
         setAuthToken(null);
+        // AI会話の復元キーも削除する（会話本文はWeb Storageに保持していない）
+        writeAiOrderSessionId(null);
         set({ token: null, actor: null });
       },
     }),

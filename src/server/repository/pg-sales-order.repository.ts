@@ -3,8 +3,12 @@ import type {
   SalesOrderLineEntity,
   SalesOrderSummaryEntity,
   PaymentStatusLabel,
+  UpdateSalesOrderManagementInput,
+  UpdateSalesOrderManagementLineInput,
 } from '../domain/entities/sales-order.entity.js';
 import type {
+  SalesOrderIdempotencyInput,
+  SalesOrderIdempotencyRecord,
   SalesOrderListParams,
   ISalesOrderRepository,
 } from '../domain/repositories/sales-order.repository.interface.js';
@@ -14,15 +18,42 @@ import {
 } from '../domain/entities/status-mapper.js';
 import type { SalesOrderStatus } from '../domain/entities/status.js';
 import {
+  toNullableNumber,
   toNumber,
   toStringValue,
   type Queryable,
 } from './database.js';
+import { buildPartialUpdate } from './sql-support.js';
+
+/** 部分更新で使う入力キー → 列名の対応表（キー名を SQL に直接埋め込まない）。 */
+const ORDER_MANAGEMENT_COLUMNS: Readonly<
+  Record<Exclude<keyof UpdateSalesOrderManagementInput, 'lines'>, string>
+> = {
+  salesRep: 'sales_rep',
+  orderChannel: 'order_channel',
+  dealType: 'deal_type',
+  billingNote: 'billing_note',
+};
+
+const LINE_MANAGEMENT_COLUMNS: Readonly<
+  Record<Exclude<keyof UpdateSalesOrderManagementLineInput, 'id'>, string>
+> = {
+  orderUnit: 'order_unit',
+  pieceQty: 'piece_qty',
+  productNote: 'product_note',
+  stockCheckStatus: 'stock_check_status',
+};
 
 const PAYMENT_LATERAL = `
   left join lateral (
     select count(distinct inv.id) as invoice_count,
-           count(distinct inv.id) filter (where inv.status = '入金済') as paid_count
+           count(distinct inv.id) filter (where inv.status <> '未請求') as billed_count,
+           count(distinct inv.id) filter (
+             where inv.payment_status in ('hold_info_required', 'hold_normal')
+           ) as hold_count,
+           count(distinct inv.id) filter (
+             where inv.payment_status = 'paid' or inv.status = '入金済'
+           ) as paid_count
     from sales_order_lines sol2
     join invoice_lines il on il.sales_order_line_id = sol2.id and il.is_active
     join invoices inv on inv.id = il.invoice_id and inv.is_active
@@ -33,14 +64,17 @@ const PAYMENT_LATERAL = `
 function paymentStatusSql(): string {
   return `case
     when pay.invoice_count is null or pay.invoice_count = 0 then '未請求'
-    when pay.paid_count = pay.invoice_count then '入金済'
-    else '未入金（請求済）'
+    when pay.billed_count = 0 then '未請求'
+    when pay.paid_count = pay.invoice_count then '入金済み'
+    when pay.hold_count > 0 then '入金保留'
+    else '請求済み'
   end`;
 }
 
 function mapPaymentStatus(value: unknown): PaymentStatusLabel {
-  if (value === '入金済') return '入金済';
-  if (value === '未入金（請求済）') return '未入金（請求済）';
+  if (value === '入金済み') return '入金済み';
+  if (value === '入金保留') return '入金保留';
+  if (value === '請求済み') return '請求済み';
   return '未請求';
 }
 
@@ -57,6 +91,10 @@ interface OrderRow {
   total_amount: string;
   currency: string;
   note: string | null;
+  sales_rep: string | null;
+  order_channel: string | null;
+  deal_type: string | null;
+  billing_note: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -74,9 +112,16 @@ export interface LineRow {
   supplier_id: string;
   quantity: number;
   unit_price: string;
+  list_unit_price?: string | null;
+  discount_rate?: string | null;
+  price_source?: 'customer_price'|'discount_rate'|'standard'|'manual'|null;
   currency: string;
   line_status: string;
   shipped_quantity: string | null;
+  order_unit: string | null;
+  piece_qty: number | string | null;
+  product_note: string | null;
+  stock_check_status: string | null;
   is_active: boolean;
 }
 
@@ -92,9 +137,16 @@ function mapLine(row: LineRow): SalesOrderLineEntity {
     supplierId: row.supplier_id,
     quantity: row.quantity,
     unitPrice: toNumber(row.unit_price),
+    listUnitPrice: row.list_unit_price == null ? null : toNumber(row.list_unit_price),
+    discountRate: row.discount_rate == null ? null : toNumber(row.discount_rate),
+    priceSource: row.price_source ?? null,
     currency: row.currency,
     lineStatus: normalizeSalesOrderLineStatus(row.line_status),
     shippedQuantity: toNumber(row.shipped_quantity),
+    orderUnit: row.order_unit ?? null,
+    pieceQty: toNullableNumber(row.piece_qty),
+    productNote: row.product_note ?? null,
+    stockCheckStatus: row.stock_check_status ?? null,
     isActive: row.is_active,
   };
 }
@@ -141,6 +193,10 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       totalAmount: toNumber(row.total_amount),
       currency: row.currency,
       note: row.note,
+      salesRep: row.sales_rep ?? null,
+      orderChannel: row.order_channel ?? null,
+      dealType: row.deal_type ?? null,
+      billingNote: row.billing_note ?? null,
       isActive: row.is_active,
       lines,
       paymentStatus: mapPaymentStatus(row.payment_status),
@@ -225,6 +281,7 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       conditions.push(`(
         c.clinic_name ilike $${index}
         or so.order_no ilike $${index}
+        or so.sales_rep ilike $${index}
         or exists (
           select 1 from sales_order_lines sol3
           join products p3 on p3.id = sol3.product_id
@@ -284,6 +341,7 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       mainProductName: toStringValue(row.main_product_name),
       lineCount: toNumber(row.line_count),
       paymentStatus: mapPaymentStatus(row.payment_status),
+      salesRep: row.sales_rep ?? null,
     }));
     return { items, total: toNumber(result.rows[0]?.total_count) };
   }
@@ -301,12 +359,30 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
     return `${prefix}${String(next).padStart(2, '0')}`;
   }
 
-  async save(order: SalesOrderEntity): Promise<void> {
+  async findByIdempotency(
+    actorId: string,
+    key: string,
+  ): Promise<SalesOrderIdempotencyRecord | null> {
+    const result = await this.db.query<{ id: string; idempotency_request_hash: string | null }>(
+      `select id, idempotency_request_hash
+       from sales_orders
+       where idempotency_actor_id = $1 and idempotency_key = $2
+       limit 1`,
+      [actorId, key],
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return { orderId: row.id, requestHash: row.idempotency_request_hash ?? '' };
+  }
+
+  async save(order: SalesOrderEntity, idempotency?: SalesOrderIdempotencyInput): Promise<void> {
     await this.db.query(
       `insert into sales_orders
         (id, order_no, order_date, customer_id, ship_to_id, requested_date, status,
-         total_amount, currency, note, is_active)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,true)`,
+         total_amount, currency, note, sales_rep, order_channel, deal_type, billing_note,
+         idempotency_key, idempotency_actor_id, idempotency_request_hash,
+         is_active)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,true)`,
       [
         order.id,
         order.orderNo,
@@ -318,13 +394,21 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
         order.totalAmount,
         order.currency,
         order.note,
+        order.salesRep,
+        order.orderChannel,
+        order.dealType,
+        order.billingNote,
+        idempotency?.key ?? null,
+        idempotency?.actorId ?? null,
+        idempotency?.requestHash ?? null,
       ],
     );
     for (const line of order.lines) {
       await this.db.query(
         `insert into sales_order_lines
-          (id, sales_order_id, product_id, quantity, unit_price, currency, line_status, is_active)
-         values ($1,$2,$3,$4,$5,$6,$7,true)`,
+          (id, sales_order_id, product_id, quantity, unit_price, currency, line_status,
+           order_unit, piece_qty, product_note, stock_check_status, list_unit_price, discount_rate, price_source, is_active)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,true)`,
         [
           line.id,
           order.id,
@@ -333,6 +417,13 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
           line.unitPrice,
           line.currency,
           line.lineStatus,
+          line.orderUnit,
+          line.pieceQty,
+          line.productNote,
+          line.stockCheckStatus,
+          line.listUnitPrice ?? null,
+          line.discountRate ?? null,
+          line.priceSource ?? null,
         ],
       );
     }
@@ -395,6 +486,34 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       `update sales_orders set status = '取消', updated_by = $2 where id = $1`,
       [id, actorId ?? null],
     );
+  }
+
+  async updateManagement(
+    id: string,
+    input: UpdateSalesOrderManagementInput,
+    actorId?: string,
+  ): Promise<void> {
+    const header = buildPartialUpdate(input, ORDER_MANAGEMENT_COLUMNS, 2);
+    if (header.sets.length > 0) {
+      const values = [...header.values, actorId ?? null];
+      await this.db.query(
+        `update sales_orders set ${header.sets.join(', ')}, updated_by = $${values.length + 1}
+         where id = $1`,
+        [id, ...values],
+      );
+    }
+    for (const line of input.lines ?? []) {
+      const update = buildPartialUpdate(line, LINE_MANAGEMENT_COLUMNS, 3);
+      if (update.sets.length === 0) {
+        continue;
+      }
+      const values = [...update.values, actorId ?? null];
+      await this.db.query(
+        `update sales_order_lines set ${update.sets.join(', ')}, updated_by = $${values.length + 2}
+         where id = $1 and sales_order_id = $2`,
+        [line.id, id, ...values],
+      );
+    }
   }
 
   async countByOrderDate(date: string): Promise<number> {

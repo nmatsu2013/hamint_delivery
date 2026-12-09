@@ -1,15 +1,22 @@
 import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
+import type { AiOrderService } from './ai-order.service.js';
+import type { AiBusinessDataService } from './ai-business-data.service.js';
 import { AuditLogService } from './audit-log.service.js';
 import { BillingService } from './billing.service.js';
 import { DashboardService } from './dashboard.service.js';
 import { ImportApplicationService } from './import-application.service.js';
 import { MasterDataService } from './master-data.service.js';
 import { MasterTableService } from './master-table.service.js';
+import { OptionService } from './option.service.js';
+import { OrderManagementService } from './order-management.service.js';
 import { PurchaseOrderService } from './purchase-order.service.js';
+import { QuotationService } from './quotation.service.js';
 import { SalesOrderService } from './sales-order.service.js';
 import { ShipmentService } from './shipment.service.js';
 import { TraceabilityService } from './traceability.service.js';
 import { WarehouseService } from './warehouse.service.js';
+import { PaymentImportService } from './payment-import.service.js';
+import { TodoTaskService } from './todo-task.service.js';
 
 export interface Services {
   salesOrders: SalesOrderService;
@@ -23,20 +30,37 @@ export interface Services {
   masterTables: MasterTableService;
   importApplications: ImportApplicationService;
   auditLogs: AuditLogService;
+  options: OptionService;
+  quotations: QuotationService;
+  orderManagement: OrderManagementService;
+  paymentImports: PaymentImportService;
+  todoTasks: TodoTaskService;
+  /** AI_ORDER_ENABLED=true のときだけruntimeで組み立てる。 */
+  aiOrder?: AiOrderService;
+  /** AI_ORDER_ENABLED=true のときだけruntimeで組み立てる読み取り専用業務DB検索。 */
+  aiBusinessData?: AiBusinessDataService;
 }
 
 export function createServices(uow: IUnitOfWork): Services {
+  const salesOrders = new SalesOrderService(uow);
+  const billing = new BillingService(uow);
+  const masterData = new MasterDataService(uow);
   return {
-    salesOrders: new SalesOrderService(uow),
+    salesOrders,
     purchaseOrders: new PurchaseOrderService(uow),
     shipments: new ShipmentService(uow),
     warehouse: new WarehouseService(uow),
-    billing: new BillingService(uow),
+    billing,
     traceability: new TraceabilityService(uow),
     dashboard: new DashboardService(uow),
-    masterData: new MasterDataService(uow),
+    masterData,
     masterTables: new MasterTableService(uow),
     importApplications: new ImportApplicationService(uow),
     auditLogs: new AuditLogService(uow),
+    options: new OptionService(uow),
+    quotations: new QuotationService(uow, salesOrders),
+    orderManagement: new OrderManagementService(uow),
+    paymentImports: new PaymentImportService(uow,billing,masterData),
+    todoTasks: new TodoTaskService(uow),
   };
 }

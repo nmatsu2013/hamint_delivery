@@ -36,6 +36,9 @@ export interface PurchaseOrderEntity {
   totalAmount: number;
   status: PurchaseOrderStatus;
   note: string | null;
+  boxStatus: string | null;
+  packingListStatus: string | null;
+  payoneerSubmittedDate: string | null;
   isActive: boolean;
   lines: PurchaseOrderLineEntity[];
   createdAt: string;
@@ -51,14 +54,24 @@ export interface PurchaseOrderSummaryEntity {
   currency: string;
   totalAmount: number;
   status: PurchaseOrderStatus;
+  boxStatus: string | null;
+  packingListStatus: string | null;
+  payoneerSubmittedDate: string | null;
   lineCount: number;
   totalQuantity: number;
+}
+
+export interface UpdatePurchaseOrderManagementInput {
+  boxStatus?: string | null;
+  packingListStatus?: string | null;
+  payoneerSubmittedDate?: string | null;
 }
 
 export interface CreatePurchaseOrderInput {
   salesOrderLineIds: string[];
   promisedDate?: string;
   note?: string;
+  prepaymentOverride?: { reason: string };
 }
 
 export interface InspectAndReceiveInput {

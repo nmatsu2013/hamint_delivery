@@ -32,12 +32,12 @@ function makeService() {
 }
 
 describe('MasterTableService', () => {
-  it('22テーブルのメタデータを返す', () => {
+  it('30テーブルのメタデータを返す', () => {
     const { service } = makeService();
     const tables = service.listTables();
-    expect(tables).toHaveLength(22);
-    expect(tables.filter((table) => table.category === 'master')).toHaveLength(8);
-    expect(tables.filter((table) => table.category === 'transaction')).toHaveLength(13);
+    expect(tables).toHaveLength(30);
+    expect(tables.filter((table) => table.category === 'master')).toHaveLength(13);
+    expect(tables.filter((table) => table.category === 'transaction')).toHaveLength(16);
     expect(tables.filter((table) => table.category === 'audit')).toHaveLength(1);
   });
 
@@ -139,6 +139,7 @@ describe('MasterTableService', () => {
     const actor = {
       id: '55555555-5555-4555-8555-555555555555',
       userId: 'hamint_user',
+      role: 'admin' as const,
     };
     const result = await service.updateRow(
       'customers',
@@ -159,6 +160,7 @@ describe('MasterTableService', () => {
     const actor = {
       id: '55555555-5555-4555-8555-555555555555',
       userId: 'hamint_user',
+      role: 'admin' as const,
     };
     await expect(
       service.updateRow(

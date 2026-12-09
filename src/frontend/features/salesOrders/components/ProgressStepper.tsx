@@ -7,28 +7,43 @@ export function ProgressStepper({ steps }: { steps: ProgressStep[] }) {
     <div className="stepper">
       {steps.map((step, index) => {
         const stepColor = DESIGN_TOKENS.progressStepColors[index] ?? '#00A497';
+        const skipped = Boolean(step.skipped);
         return (
-          <div key={step.key} className={step.completed ? 'step completed' : 'step'}>
+          <div key={step.key} className={step.completed && !skipped ? 'step completed' : 'step'}>
             <div
               className="step-dot"
               style={
-                step.completed
+                skipped
                   ? {
-                      backgroundColor: stepColor,
-                      boxShadow: `0 0 0 1px ${stepColor}`,
+                      backgroundColor: '#cbd5e1',
+                      color: '#475569',
+                      boxShadow: '0 0 0 1px #cbd5e1',
                     }
-                  : undefined
+                  : step.completed
+                    ? {
+                        backgroundColor: stepColor,
+                        boxShadow: `0 0 0 1px ${stepColor}`,
+                      }
+                    : undefined
               }
             >
-              {step.completed ? '✓' : index + 1}
+              {skipped ? '—' : step.completed ? '✓' : index + 1}
             </div>
             <div
               className="step-label"
-              style={step.completed ? { color: stepColor } : undefined}
+              style={
+                skipped
+                  ? { color: '#64748b' }
+                  : step.completed
+                    ? { color: stepColor }
+                    : undefined
+              }
             >
               {step.label}
             </div>
-            <div className="step-date">{step.completedAt ? formatDate(step.completedAt) : '—'}</div>
+            <div className="step-date">
+              {skipped ? '対象外' : step.completedAt ? formatDate(step.completedAt) : '—'}
+            </div>
           </div>
         );
       })}

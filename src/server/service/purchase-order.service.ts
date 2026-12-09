@@ -8,13 +8,19 @@ import type {
   CreatePurchaseOrderInput,
   PurchaseOrderEntity,
   PurchaseOrderLineEntity,
+  UpdatePurchaseOrderManagementInput,
 } from '../domain/entities/purchase-order.entity.js';
-import { SALES_ORDER_LINE_STATUS, PURCHASE_ORDER_STATUS } from '../domain/entities/status.js';
+import { SALES_ORDER_LINE_STATUS, PURCHASE_ORDER_STATUS, PAYMENT_STATUS } from '../domain/entities/status.js';
 import { normalizePurchaseOrderStatus } from '../domain/entities/status-mapper.js';
 import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
 import { clampPageSize, parseOffset } from '../config/constants.js';
 import { isValidDateString, todayAsUtcDate, todayInTokyo } from '../config/date.js';
-import { ensureFound, syncSalesOrderStatus } from './service-support.js';
+import {
+  ensureFound,
+  ensureOptionalDate,
+  normalizeOptionValue,
+  syncSalesOrderStatus,
+} from './service-support.js';
 
 export interface PurchaseOrderListQuery {
   status?: string;
@@ -72,6 +78,22 @@ export class PurchaseOrderService {
         }
         if (!line.supplierId) {
           throw new ValidationError(`製品 ${line.productId} の仕入先が設定されていません`);
+        }
+      }
+
+      const orderIds = await repos.salesOrders.findOrderIdsByLineIds(input.salesOrderLineIds);
+      for (const orderId of orderIds) {
+        const order=ensureFound(await repos.salesOrders.findById(orderId),'受注',orderId);
+        const customer=ensureFound(await repos.customers.findById(order.customerId),'顧客',order.customerId);
+        const invoices=await repos.invoices.findBySalesOrderId(orderId);
+        const allowed=invoices.length>0 && invoices.every((invoice)=>
+          [PAYMENT_STATUS.HOLD_INFO_REQUIRED,PAYMENT_STATUS.HOLD_NORMAL,PAYMENT_STATUS.PAID].includes(invoice.paymentStatus as any));
+        if(!allowed && customer.billingCycle!=='monthly' && !input.prepaymentOverride?.reason.trim()){
+          throw new BusinessRuleViolationError('入金状態が未入金のため発注できません');
+        }
+        if(!allowed && customer.billingCycle!=='monthly' && input.prepaymentOverride){
+          await repos.orderStatusNotes.create({id:randomUUID(),salesOrderId:orderId,notedOn:todayInTokyo(),
+            content:input.prepaymentOverride.reason.trim(),tag:'入金前発注'},actor.id);
         }
       }
 
@@ -140,6 +162,9 @@ export class PurchaseOrderService {
           totalAmount,
           status: PURCHASE_ORDER_STATUS.ORDERED,
           note: input.note ?? null,
+          boxStatus: null,
+          packingListStatus: null,
+          payoneerSubmittedDate: null,
           isActive: true,
           lines: poLines,
           createdAt: new Date().toISOString(),
@@ -156,11 +181,38 @@ export class PurchaseOrderService {
         created.push(ensureFound(await repos.purchaseOrders.findById(poId), '発注', poId));
       }
 
-      const orderIds = await repos.salesOrders.findOrderIdsByLineIds(input.salesOrderLineIds);
       for (const orderId of orderIds) {
         await syncSalesOrderStatus(repos, orderId, actor.id);
       }
       return created;
+    }, actor);
+  }
+
+  async updateManagement(
+    id: string,
+    input: UpdatePurchaseOrderManagementInput,
+    actor: Actor,
+  ): Promise<PurchaseOrderEntity> {
+    ensureOptionalDate(input.payoneerSubmittedDate, 'payoneer提出日');
+    return this.uow.run(async (repos) => {
+      ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
+      const boxStatus = await normalizeOptionValue(repos, 'presence', input.boxStatus, '箱');
+      const packingListStatus = await normalizeOptionValue(
+        repos,
+        'presence',
+        input.packingListStatus,
+        'PL',
+      );
+      await repos.purchaseOrders.updateManagement(
+        id,
+        {
+          boxStatus,
+          packingListStatus,
+          payoneerSubmittedDate: input.payoneerSubmittedDate,
+        },
+        actor.id,
+      );
+      return ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
     }, actor);
   }
 }

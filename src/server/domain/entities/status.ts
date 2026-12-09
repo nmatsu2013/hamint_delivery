@@ -60,6 +60,38 @@ export const INVOICE_STATUS = {
 } as const;
 export type InvoiceStatus = (typeof INVOICE_STATUS)[keyof typeof INVOICE_STATUS];
 
+export const PAYMENT_STATUS = {
+  UNPAID: 'unpaid',
+  HOLD_INFO_REQUIRED: 'hold_info_required',
+  HOLD_NORMAL: 'hold_normal',
+  PAID: 'paid',
+} as const;
+export type PaymentStatus = (typeof PAYMENT_STATUS)[keyof typeof PAYMENT_STATUS];
+export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
+  unpaid: '未入金',
+  hold_info_required: '保留（追加情報が必要）',
+  hold_normal: '保留（通常）',
+  paid: '入金済み',
+};
+export const PAYMENT_STATUS_TRANSITIONS: Record<PaymentStatus, readonly PaymentStatus[]> = {
+  unpaid: ['hold_info_required', 'hold_normal', 'paid'],
+  hold_info_required: ['hold_normal', 'paid'],
+  hold_normal: ['paid'],
+  paid: [],
+};
+export function canTransitionPaymentStatus(from: PaymentStatus, to: PaymentStatus): boolean {
+  return from === to || PAYMENT_STATUS_TRANSITIONS[from].includes(to);
+}
+
+export const MHLW_STATUS_CODE = {
+  PREPARING: 'preparing', APPLIED: 'applied', RETURNED: 'returned', DEFICIENT: 'deficient',
+  RESUBMITTED: 'resubmitted', CONFIRMED: 'confirmed',
+} as const;
+export const CUSTOMS_STATUS_CODE = {
+  NOT_STARTED: 'not_started', DOCS_SENT: 'docs_sent', DEFICIENT: 'deficient',
+  REFUSED: 'refused', CLEARED: 'cleared',
+} as const;
+
 export const LOT_STATUS = {
   AVAILABLE: '使用可',
   ON_HOLD: '保留',
@@ -70,13 +102,24 @@ export type LotStatus = (typeof LOT_STATUS)[keyof typeof LOT_STATUS];
 export const SHIPMENT_DIRECTION = {
   DOMESTIC: 'domestic',
   INTERNATIONAL: 'international',
+  DIRECT: 'direct',
 } as const;
 export type ShipmentDirection = (typeof SHIPMENT_DIRECTION)[keyof typeof SHIPMENT_DIRECTION];
 
 export const SHIPMENT_DIRECTION_LABEL: Record<ShipmentDirection, string> = {
   domestic: '国内配送',
   international: '国際輸送',
+  direct: '直送（国際宅配）',
 };
+
+export const INVOICE_TYPE = { PER_ORDER: 'per_order', MONTHLY: 'monthly' } as const;
+export type InvoiceType = (typeof INVOICE_TYPE)[keyof typeof INVOICE_TYPE];
+
+export const BILLING_CYCLE = { PER_ORDER: 'per_order', MONTHLY: 'monthly' } as const;
+export type BillingCycle = (typeof BILLING_CYCLE)[keyof typeof BILLING_CYCLE];
+
+/** 締め日 31 は「月末締め」を表す */
+export const MONTH_END_CLOSING_DAY = 31;
 
 export const LOT_MOVEMENT_TYPE = {
   RECEIPT: 'receipt',

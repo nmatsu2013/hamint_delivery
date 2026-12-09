@@ -4,26 +4,45 @@ import {
   ValidationError,
 } from '../domain/errors/domain.error.js';
 import type { Actor } from '../domain/entities/actor.entity.js';
+import { calculateBillingPeriod } from '../domain/entities/billing-period.js';
 import type {
   CreateInvoiceInput,
+  CreateMonthlyInvoiceInput,
   InvoiceEntity,
   InvoiceLineEntity,
   PaymentEntity,
   RecordPaymentInput,
   RecordPaymentResult,
+  UpdatePaymentStatusInput,
+  UpdateInvoiceSendingInput,
 } from '../domain/entities/invoice.entity.js';
 import {
+  BILLING_CYCLE,
   INVOICE_STATUS,
+  INVOICE_TYPE,
+  PAYMENT_STATUS,
+  PAYMENT_STATUS_LABEL,
+  canTransitionPaymentStatus,
   SALES_ORDER_LINE_STATUS,
+  type InvoiceType,
 } from '../domain/entities/status.js';
 import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
 import { normalizeInvoiceStatus } from '../domain/entities/status-mapper.js';
 import { CONSUMPTION_TAX_RATE, clampPageSize, parseOffset } from '../config/constants.js';
 import { addDays, dateStringToUtcDate, isValidDateString, todayInTokyo } from '../config/date.js';
-import { ensureFound } from './service-support.js';
+import {
+  completeOrderIfPaidAndDelivered,
+  ensureFound,
+  ensureOptionalDate,
+  normalizeOptionValue,
+  normalizeText,
+} from './service-support.js';
 
 export interface InvoiceListQuery {
   status?: string;
+  invoiceType?: InvoiceType;
+  billingMonth?: string;
+  unsent?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -37,6 +56,9 @@ export class BillingService {
     const status = query.status ? normalizeInvoiceStatus(query.status) : undefined;
     const result = await this.uow.repos.invoices.list({
       status,
+      invoiceType: query.invoiceType,
+      billingMonth: query.billingMonth,
+      unsent: query.unsent,
       limit,
       offset,
     });
@@ -47,7 +69,7 @@ export class BillingService {
     return ensureFound(await this.uow.repos.invoices.findById(id), '請求', id);
   }
 
-  /** UC-07: 出荷済み受注から請求を作成する。 */
+  /** 前請求対応：受注単位（月締め以外の顧客）の請求を作成する。 */
   async createInvoice(input: CreateInvoiceInput, actor: Actor): Promise<InvoiceEntity> {
     if (input.invoiceDate && !isValidDateString(input.invoiceDate)) {
       throw new ValidationError('請求日の形式が不正です');
@@ -61,6 +83,14 @@ export class BillingService {
         '受注',
         input.salesOrderId,
       );
+      const customer = ensureFound(
+        await repos.customers.findById(order.customerId),
+        '顧客',
+        order.customerId,
+      );
+      if (customer.billingCycle === BILLING_CYCLE.MONTHLY) {
+        throw new BusinessRuleViolationError('月締めの顧客は月締め請求で作成してください');
+      }
       const existing = await repos.invoices.findBySalesOrderId(order.id);
       if (existing.length > 0) {
         throw new BusinessRuleViolationError(
@@ -69,16 +99,14 @@ export class BillingService {
       }
 
       const eligibleLines = order.lines.filter(
-        (line) =>
-          line.lineStatus === SALES_ORDER_LINE_STATUS.SHIPPED ||
-          line.lineStatus === SALES_ORDER_LINE_STATUS.COMPLETED,
+        (line) => line.lineStatus !== SALES_ORDER_LINE_STATUS.CANCELLED,
       );
       if (eligibleLines.length === 0) {
-        throw new BusinessRuleViolationError('出荷済みの明細がないため請求を作成できません');
+        throw new BusinessRuleViolationError('請求できる明細がありません');
       }
 
       const invoiceDate = input.invoiceDate ?? todayInTokyo();
-      const dueDate = input.dueDate ?? addDays(invoiceDate, 30);
+      const dueDate = input.dueDate ?? null;
       const invoiceId = randomUUID();
       const lines: InvoiceLineEntity[] = eligibleLines.map((line) => ({
         id: randomUUID(),
@@ -101,9 +129,19 @@ export class BillingService {
         customerName: order.customerName,
         invoiceDate,
         dueDate,
+        invoiceType: INVOICE_TYPE.PER_ORDER,
+        billingMonth: null,
+        closingDate: null,
+        sentDate: null,
+        sendMethod: null,
+        paymentNotifiedDate: null,
+        documentUrl: null,
+        paymentAlertDate: null,
         amount: subtotal + tax,
         currency: order.currency,
         status: INVOICE_STATUS.ISSUED,
+        paymentStatus: PAYMENT_STATUS.UNPAID,
+        paymentStatusLabel: PAYMENT_STATUS_LABEL.unpaid,
         isActive: true,
         lines,
         payments: [],
@@ -115,6 +153,155 @@ export class BillingService {
       };
       await repos.invoices.save(invoice, lines);
       return ensureFound(await repos.invoices.findById(invoiceId), '請求', invoiceId);
+    }, actor);
+  }
+
+  /** 月締め請求の作成。 */
+  async createMonthlyInvoice(
+    input: CreateMonthlyInvoiceInput,
+    actor: Actor,
+  ): Promise<InvoiceEntity> {
+    if (!/^\d{4}-\d{2}$/.test(input.billingMonth)) {
+      throw new ValidationError('請求対象月は YYYY-MM 形式で入力してください');
+    }
+    if (input.invoiceDate && !isValidDateString(input.invoiceDate)) {
+      throw new ValidationError('請求日の形式が不正です');
+    }
+    const billingMonthFirstDay = `${input.billingMonth}-01`;
+
+    return this.uow.run(async (repos) => {
+      const customer = ensureFound(
+        await repos.customers.findById(input.customerId),
+        '顧客',
+        input.customerId,
+      );
+      if (customer.billingCycle !== BILLING_CYCLE.MONTHLY || customer.closingDay === null) {
+        throw new BusinessRuleViolationError('月締め設定の顧客のみ月締め請求を作成できます');
+      }
+
+      const existing = await repos.invoices.findMonthlyByCustomerAndMonth(
+        customer.id,
+        billingMonthFirstDay,
+      );
+      if (existing) {
+        throw new BusinessRuleViolationError('この月の月締め請求は作成済みです');
+      }
+
+      const period = calculateBillingPeriod(input.billingMonth, customer.closingDay);
+      const uninvoicedLines = await repos.invoices.findUninvoicedLinesByCustomerAndPeriod(
+        customer.id,
+        period.from,
+        period.to,
+      );
+      if (uninvoicedLines.length === 0) {
+        throw new BusinessRuleViolationError('対象期間に請求できる明細がありません');
+      }
+
+      const invoiceDate = input.invoiceDate ?? todayInTokyo();
+      const invoiceId = randomUUID();
+      const currency = uninvoicedLines[0]?.currency ?? 'JPY';
+      const lines: InvoiceLineEntity[] = uninvoicedLines.map((line) => ({
+        id: randomUUID(),
+        invoiceId,
+        salesOrderLineId: line.id,
+        shipmentLineId: null,
+        amount: line.quantity * line.unitPrice,
+        currency: line.currency,
+        productName: line.productName,
+        quantity: line.quantity,
+        isActive: true,
+      }));
+      const subtotal = lines.reduce((total, line) => total + line.amount, 0);
+      const tax = Math.floor(subtotal * CONSUMPTION_TAX_RATE);
+
+      const invoice: InvoiceEntity = {
+        id: invoiceId,
+        invoiceNo: await repos.invoices.generateInvoiceNo(dateStringToUtcDate(invoiceDate)),
+        customerId: customer.id,
+        customerName: customer.clinicName,
+        invoiceDate,
+        dueDate: null,
+        invoiceType: INVOICE_TYPE.MONTHLY,
+        billingMonth: billingMonthFirstDay,
+        closingDate: period.closingDate,
+        sentDate: null,
+        sendMethod: null,
+        paymentNotifiedDate: null,
+        documentUrl: null,
+        paymentAlertDate: null,
+        amount: subtotal + tax,
+        currency,
+        status: INVOICE_STATUS.ISSUED,
+        paymentStatus: PAYMENT_STATUS.UNPAID,
+        paymentStatusLabel: PAYMENT_STATUS_LABEL.unpaid,
+        isActive: true,
+        lines,
+        payments: [],
+        paidAmount: 0,
+        unpaidAmount: subtotal + tax,
+        salesOrderIds: [...new Set(uninvoicedLines.map((line) => line.salesOrderId))],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+      await repos.invoices.save(invoice, lines);
+      return ensureFound(await repos.invoices.findById(invoiceId), '請求', invoiceId);
+    }, actor);
+  }
+
+  /** 請求書の送付情報更新。送付日設定かつ支払期限未設定なら +14 日を自動設定する。 */
+  async updateSending(
+    id: string,
+    input: UpdateInvoiceSendingInput,
+    actor: Actor,
+  ): Promise<InvoiceEntity> {
+    ensureOptionalDate(input.sentDate, '送付日');
+    ensureOptionalDate(input.paymentNotifiedDate, '入金通知日');
+    ensureOptionalDate(input.dueDate, '支払期限');
+
+    let documentUrl = normalizeText(input.documentUrl);
+    if (documentUrl !== undefined && documentUrl !== null) {
+      let parsed: URL;
+      try {
+        parsed = new URL(documentUrl);
+      } catch {
+        throw new ValidationError('請求書リンクは有効なURLである必要があります');
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new ValidationError('請求書リンクは http または https の URL のみ指定できます');
+      }
+      documentUrl = parsed.toString();
+    }
+
+    return this.uow.run(async (repos) => {
+      const invoice = ensureFound(await repos.invoices.findById(id), '請求', id);
+      const sendMethod = await normalizeOptionValue(
+        repos,
+        'invoice_send_method',
+        input.sendMethod,
+        '送付方法',
+      );
+      let dueDate = input.dueDate;
+      if (
+        input.sentDate !== undefined &&
+        input.sentDate !== null &&
+        dueDate === undefined &&
+        invoice.dueDate === null
+      ) {
+        dueDate = addDays(input.sentDate, 14);
+      }
+
+      await repos.invoices.updateSending(
+        id,
+        {
+          sentDate: input.sentDate,
+          sendMethod,
+          documentUrl,
+          paymentNotifiedDate: input.paymentNotifiedDate,
+          dueDate,
+        },
+        actor.id,
+      );
+      return ensureFound(await repos.invoices.findById(id), '請求', id);
     }, actor);
   }
 
@@ -151,18 +338,20 @@ export class BillingService {
       const completedSalesOrderIds: string[] = [];
       if (totalPaid >= invoice.amount) {
         await repos.invoices.updateStatus(invoice.id, INVOICE_STATUS.PAID, actor.id);
+        if (invoice.paymentStatus !== PAYMENT_STATUS.PAID) {
+          await repos.invoices.updatePaymentStatus(invoice.id, PAYMENT_STATUS.PAID, input.paidDate, actor.id);
+          await repos.invoices.savePaymentStatusHistory({
+            id: randomUUID(), invoiceId: invoice.id, fromStatus: invoice.paymentStatus,
+            toStatus: PAYMENT_STATUS.PAID, changedOn: input.paidDate, isCorrection: false,
+            note: '入金額が請求金額に達したため自動更新', paymentImportRowId: null,
+            createdAt: new Date().toISOString(), createdBy: actor.id,
+          });
+        }
         const orderIds = await repos.invoices.findOrderIdsByInvoiceId(invoice.id);
         for (const orderId of orderIds) {
-          const lines = await repos.salesOrders.findLinesByOrderId(orderId);
-          for (const line of lines) {
-            await repos.salesOrders.updateLineStatus(
-              line.id,
-              SALES_ORDER_LINE_STATUS.COMPLETED,
-              actor.id,
-            );
+          if (await completeOrderIfPaidAndDelivered(repos, orderId, actor.id)) {
+            completedSalesOrderIds.push(orderId);
           }
-          await repos.salesOrders.updateStatus(orderId, '完了', actor.id);
-          completedSalesOrderIds.push(orderId);
         }
       } else if (totalPaid > 0) {
         await repos.invoices.updateStatus(invoice.id, INVOICE_STATUS.PARTIALLY_PAID, actor.id);
@@ -172,6 +361,43 @@ export class BillingService {
         invoice: ensureFound(await repos.invoices.findById(invoice.id), '請求', invoice.id),
         completedSalesOrderIds,
       };
+    }, actor);
+  }
+
+  async getPaymentStatusHistory(invoiceId: string) {
+    await this.getDetail(invoiceId);
+    return { items: await this.uow.repos.invoices.listPaymentStatusHistory(invoiceId) };
+  }
+
+  async updatePaymentStatus(id: string, input: UpdatePaymentStatusInput, actor: Actor): Promise<InvoiceEntity> {
+    const changedOn = input.changedOn ?? todayInTokyo();
+    if (!isValidDateString(changedOn)) throw new ValidationError('通知日の形式が不正です');
+    const note = input.note?.trim();
+    if (input.correction && !note) throw new ValidationError('訂正の理由を入力してください');
+    return this.uow.run(async (repos) => {
+      const invoice = ensureFound(await repos.invoices.findById(id), '請求', id);
+      if (invoice.paymentStatus === input.toStatus) return invoice;
+      if (!input.correction && !canTransitionPaymentStatus(invoice.paymentStatus, input.toStatus)) {
+        throw new BusinessRuleViolationError('この入金状態には変更できません');
+      }
+      await repos.invoices.updatePaymentStatus(id, input.toStatus, changedOn, actor.id);
+      await repos.invoices.savePaymentStatusHistory({
+        id: randomUUID(), invoiceId:id, fromStatus:invoice.paymentStatus, toStatus:input.toStatus,
+        changedOn, isCorrection:Boolean(input.correction), note:note ?? null,
+        paymentImportRowId:input.paymentImportRowId ?? null, createdAt:new Date().toISOString(), createdBy:actor.id,
+      });
+      if (input.toStatus === PAYMENT_STATUS.PAID) {
+        const totalPaid = await repos.invoices.getTotalPaidAmount(id);
+        if (totalPaid < invoice.amount) {
+          await repos.invoices.savePayment({ id:randomUUID(), invoiceId:id, paidDate:changedOn,
+            paidAmount:invoice.amount - totalPaid, currency:invoice.currency, method:null, fee:null, isActive:true });
+        }
+        await repos.invoices.updateStatus(id, INVOICE_STATUS.PAID, actor.id);
+        for (const orderId of await repos.invoices.findOrderIdsByInvoiceId(id)) {
+          await completeOrderIfPaidAndDelivered(repos, orderId, actor.id);
+        }
+      }
+      return ensureFound(await repos.invoices.findById(id), '請求', id);
     }, actor);
   }
 

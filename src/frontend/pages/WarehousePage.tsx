@@ -140,7 +140,7 @@ export function WarehousePage() {
         }
       />
 
-      {message ? <SuccessAlert message={message} /> : null}
+      {message ? <SuccessAlert message={message} onDismiss={() => setMessage(null)} /> : null}
       {error ? <ErrorAlert error={error} /> : null}
       {inspectMutation.isError ? <ErrorAlert error={inspectMutation.error} /> : null}
       <section className="card card-pad">

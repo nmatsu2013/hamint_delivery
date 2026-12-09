@@ -24,6 +24,14 @@ interface ApplicationRow {
   customs_broker: string | null;
   import_permit_date: string | null;
   declaration_no: string | null;
+  mhlw_application_no: string | null;
+  carrier_submitted_date: string | null;
+  awb_no: string | null;
+  mhlw_status: string | null;
+  permit_returned_date: string | null;
+  mhlw_note: string | null;
+  customs_status: string | null;
+  customs_note: string | null;
   taxable_value: string | null;
   duty_total: string | null;
   import_consumption_tax: string | null;
@@ -73,6 +81,14 @@ function mapApplication(
     customsBroker: row.customs_broker,
     importPermitDate: row.import_permit_date,
     declarationNo: row.declaration_no,
+    mhlwApplicationNo: row.mhlw_application_no,
+    carrierSubmittedDate: row.carrier_submitted_date,
+    awbNo: row.awb_no,
+    mhlwStatus: row.mhlw_status ?? '申請準備中',
+    permitReturnedDate: row.permit_returned_date,
+    mhlwNote: row.mhlw_note,
+    customsStatus: row.customs_status ?? '未着手',
+    customsNote: row.customs_note,
     taxableValue: toNullableNumber(row.taxable_value),
     dutyTotal: toNullableNumber(row.duty_total),
     importConsumptionTax: toNullableNumber(row.import_consumption_tax),
@@ -152,9 +168,10 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
       `insert into import_applications
         (id, application_no, purchase_order_id, application_type, applied_date, status,
          confirmed_date, assignee_id, note, customs_broker, import_permit_date, declaration_no,
+         mhlw_application_no, carrier_submitted_date, awb_no, mhlw_status, permit_returned_date, mhlw_note, customs_status, customs_note,
          taxable_value, duty_total, import_consumption_tax, customs_fee, other_costs,
          currency, is_active)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,true)`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,true)`,
       [
         application.id,
         application.applicationNo,
@@ -168,6 +185,14 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
         application.customsBroker,
         application.importPermitDate,
         application.declarationNo,
+        application.mhlwApplicationNo,
+        application.carrierSubmittedDate,
+        application.awbNo,
+        application.mhlwStatus,
+        application.permitReturnedDate,
+        application.mhlwNote,
+        application.customsStatus,
+        application.customsNote,
         application.taxableValue,
         application.dutyTotal,
         application.importConsumptionTax,
@@ -199,18 +224,27 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
   ): Promise<void> {
     await this.db.query(
       `update import_applications set
-         status = $2,
+         status = coalesce($2, status),
          confirmed_date = coalesce($3, confirmed_date),
          note = coalesce($4, note),
          customs_broker = coalesce($5, customs_broker),
          import_permit_date = coalesce($6, import_permit_date),
          declaration_no = coalesce($7, declaration_no),
-         taxable_value = coalesce($8, taxable_value),
-         duty_total = coalesce($9, duty_total),
-         import_consumption_tax = coalesce($10, import_consumption_tax),
-         customs_fee = coalesce($11, customs_fee),
-         other_costs = coalesce($12, other_costs),
-         updated_by = $13
+         mhlw_application_no = coalesce($8, mhlw_application_no),
+         carrier_submitted_date = coalesce($9, carrier_submitted_date),
+         taxable_value = coalesce($10, taxable_value),
+         duty_total = coalesce($11, duty_total),
+         import_consumption_tax = coalesce($12, import_consumption_tax),
+         customs_fee = coalesce($13, customs_fee),
+         other_costs = coalesce($14, other_costs),
+         mhlw_status = coalesce($15, mhlw_status),
+         permit_returned_date = coalesce($16, permit_returned_date),
+         mhlw_note = coalesce($17, mhlw_note),
+         customs_status = coalesce($18, customs_status),
+         customs_note = coalesce($19, customs_note),
+         applied_date = coalesce($20, applied_date),
+         awb_no = coalesce($21, awb_no),
+         updated_by = $22
        where id = $1`,
       [
         id,
@@ -220,11 +254,20 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
         input.customsBroker ?? null,
         input.importPermitDate ?? null,
         input.declarationNo ?? null,
+        input.mhlwApplicationNo ?? null,
+        input.carrierSubmittedDate ?? null,
         input.taxableValue ?? null,
         input.dutyTotal ?? null,
         input.importConsumptionTax ?? null,
         input.customsFee ?? null,
         input.otherCosts ?? null,
+        input.mhlwStatus ?? null,
+        input.permitReturnedDate ?? null,
+        input.mhlwNote ?? null,
+        input.customsStatus ?? null,
+        input.customsNote ?? null,
+        input.appliedDate ?? null,
+        input.awbNo ?? null,
         actorId ?? null,
       ],
     );

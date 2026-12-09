@@ -11,11 +11,11 @@ import { OrderDetailPage } from './pages/OrderDetailPage';
 import { CreateSalesOrderPage } from './pages/CreateSalesOrderPage';
 import { PurchaseOrdersPage } from './pages/PurchaseOrdersPage';
 import { ImportsPage } from './pages/ImportsPage';
-import { WarehousePage } from './pages/WarehousePage';
-import { ShipmentsPage } from './pages/ShipmentsPage';
+import { InternationalShipmentsPage } from './pages/InternationalShipmentsPage';
 import { BillingPage } from './pages/BillingPage';
-import { TraceabilityPage } from './pages/TraceabilityPage';
 import { MasterPage } from './pages/MasterPage';
+import { CustomerProfilePage, CustomersPage, DoctorProfilePage } from './pages/MedicalProfilesPage';
+import { TodoPage } from './pages/TodoPage';
 
 export default function App() {
   const token = useAuthStore((state) => state.token);
@@ -44,16 +44,22 @@ export default function App() {
         }
       >
         <Route index element={<Navigate to="/orders" replace />} />
+        <Route path="/todos" element={<TodoPage />} />
         <Route path="/orders" element={<OrdersListPage />} />
+        <Route path="/order-management" element={<Navigate to="/orders" replace />} />
         <Route path="/orders/new" element={<CreateSalesOrderPage />} />
         <Route path="/orders/:id" element={<OrderDetailPage />} />
         <Route path="/purchase-orders" element={<PurchaseOrdersPage />} />
         <Route path="/imports" element={<ImportsPage />} />
-        <Route path="/warehouse" element={<WarehousePage />} />
-        <Route path="/shipments" element={<ShipmentsPage />} />
+        <Route path="/warehouse" element={<Navigate to="/purchase-orders" replace />} />
+        <Route path="/shipments" element={<InternationalShipmentsPage />} />
         <Route path="/billing" element={<BillingPage />} />
-        <Route path="/traceability" element={<TraceabilityPage />} />
+        <Route path="/billing/import" element={<Navigate to="/billing" replace />} />
+        <Route path="/traceability" element={<Navigate to="/orders" replace />} />
         <Route path="/master" element={<MasterPage />} />
+        <Route path="/customers" element={<CustomersPage />} />
+        <Route path="/customers/:customerId" element={<CustomerProfilePage />} />
+        <Route path="/customers/:customerId/doctors/:doctorId" element={<DoctorProfilePage />} />
       </Route>
       <Route path="*" element={<Navigate to="/orders" replace />} />
     </Routes>

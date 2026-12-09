@@ -17,9 +17,13 @@
     "test:watch": "vitest",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:seed": "tsx scripts/seed.ts",
-    "db:setup": "npm run db:migrate && npm run db:seed"
+    "db:setup": "npm run db:migrate && npm run db:seed",
+    "db:backfill-aliases": "tsx scripts/backfill-aliases.ts",
+    "user:create": "tsx scripts/create-user.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1186.0",
+    "@aws-sdk/lib-dynamodb": "^3.1186.0",
     "@hono/node-server": "^1.13.7",
     "@tanstack/react-query": "^5.59.20",
     "dotenv": "^16.4.5",

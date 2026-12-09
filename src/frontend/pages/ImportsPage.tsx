@@ -1,355 +1,56 @@
 import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '../components/elements/PageHeader';
+import { OptionSelect } from '../components/elements/OptionSelect';
 import { StatusPill } from '../components/elements/StatusPill';
-import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/StateViews';
-import {
-  createImportApplication,
-  getImportApplications,
-  updateImportApplicationStatus,
-} from '../features/imports/api/importsApi';
+import { ErrorAlert, ErrorToast, LoadingState, SuccessAlert } from '../components/elements/StateViews';
+import { CsvTransferButtons } from '../components/CsvTransferButtons';
+import { createImportApplication,getImportApplications,updateImportApplicationStatus } from '../features/imports/api/importsApi';
 import { getPurchaseOrders } from '../features/purchaseOrders/api/purchaseOrdersApi';
 import { getSalesOrderDetail } from '../features/salesOrders/api/salesOrdersApi';
+import { getMasterRows } from '../features/masterTable/api/masterTableApi';
 import { formatDate } from '../lib/format';
 import type { ImportApplication } from '../types/api';
+import { downloadCsv, required, type CsvRow } from '../lib/csv';
 
-const STATUS_OPTIONS = ['書類準備中', '申請済', '確認中', '承認', '差戻し'];
-
-export function ImportsPage() {
-  const queryClient = useQueryClient();
-  const [searchParams] = useSearchParams();
-  const orderId = searchParams.get('orderId') ?? '';
-
-  const [selectedApplication, setSelectedApplication] = useState<ImportApplication | null>(null);
-  const [poId, setPoId] = useState('');
-  const [appliedDate, setAppliedDate] = useState('');
-  const [applicationType, setApplicationType] = useState('輸入申請（種別は要確認）');
-  const [customsBroker, setCustomsBroker] = useState('');
-  const [createNote, setCreateNote] = useState('');
-  const [status, setStatus] = useState('申請済');
-  const [confirmedDate, setConfirmedDate] = useState('');
-  const [importPermitDate, setImportPermitDate] = useState('');
-  const [declarationNo, setDeclarationNo] = useState('');
-  const [updateNote, setUpdateNote] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<unknown>(null);
-
-  const applicationsQuery = useQuery({
-    queryKey: ['import-applications'],
-    queryFn: () => getImportApplications(),
-  });
-  const purchaseOrdersQuery = useQuery({
-    queryKey: ['purchase-orders'],
-    queryFn: () => getPurchaseOrders(),
-  });
-  const orderDetailQuery = useQuery({
-    queryKey: ['sales-order-detail', orderId],
-    queryFn: () => getSalesOrderDetail(orderId),
-    enabled: Boolean(orderId),
-  });
-
-  useEffect(() => {
-    const po = orderDetailQuery.data?.purchaseOrders[0];
-    if (po) {
-      setPoId(po.id);
-    }
-  }, [orderDetailQuery.data]);
-
-  const resetMessages = () => {
-    setMessage(null);
-    setError(null);
-  };
-
-  const createMutation = useMutation({
-    mutationFn: createImportApplication,
-    onSuccess: (application) => {
-      setMessage(`輸入申請 ${application.applicationNo} を作成しました`);
-      setError(null);
-      void queryClient.invalidateQueries({ queryKey: ['import-applications'] });
-    },
-    onError: (caught) => setError(caught),
-  });
-
-  const updateMutation = useMutation({
-    mutationFn: (application: ImportApplication) =>
-      updateImportApplicationStatus(application.id, {
-        status,
-        confirmedDate: confirmedDate || undefined,
-        importPermitDate: importPermitDate || undefined,
-        declarationNo: declarationNo || undefined,
-        customsBroker: customsBroker || undefined,
-        note: updateNote || undefined,
-      }),
-    onSuccess: (application) => {
-      setMessage(`輸入申請 ${application.applicationNo} の状態を更新しました`);
-      setSelectedApplication(application);
-      setError(null);
-      void queryClient.invalidateQueries({ queryKey: ['import-applications'] });
-      void queryClient.invalidateQueries({ queryKey: ['sales-order-detail'] });
-    },
-    onError: (caught) => setError(caught),
-  });
-
-  const selectApplication = (application: ImportApplication) => {
-    setSelectedApplication(application);
-    setStatus(application.status);
-    setConfirmedDate(application.confirmedDate ?? '');
-    setImportPermitDate(application.importPermitDate ?? '');
-    setDeclarationNo(application.declarationNo ?? '');
-    setCustomsBroker(application.customsBroker ?? '');
-    setUpdateNote(application.note ?? '');
-    resetMessages();
-  };
-
-  return (
-    <main className="page">
-      <PageHeader
-        eyebrow="IMPORT & CUSTOMS"
-        title="輸入申請・通関"
-        description="発注ごとの輸入申請、必要書類、通関許可の記録を管理します。"
-        showDate={false}
-        actions={
-          <Link to="/shipments" className="btn btn-secondary btn-sm">
-            国際輸送を登録
-          </Link>
-        }
-      />
-
-      {message ? <SuccessAlert message={message} /> : null}
-      {error ? <ErrorAlert error={error} /> : null}
-
-      <section className="card card-pad">
-          <h2 className="section-title">輸入申請を登録</h2>
-          <div className="form-grid">
-            <div className="field span-2">
-              <label htmlFor="poId">発注</label>
-              <select id="poId" value={poId} onChange={(event) => setPoId(event.target.value)}>
-                <option value="">選択してください</option>
-                {(purchaseOrdersQuery.data?.items ?? []).map((po) => (
-                  <option key={po.id} value={po.id}>
-                    {po.poNo}：{po.supplierName}（{po.status}）
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="appliedDate">申請日</label>
-              <input
-                id="appliedDate"
-                type="date"
-                value={appliedDate}
-                onChange={(event) => setAppliedDate(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="applicationType">申請種別</label>
-              <input
-                id="applicationType"
-                type="text"
-                value={applicationType}
-                onChange={(event) => setApplicationType(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="customsBroker">通関業者</label>
-              <input
-                id="customsBroker"
-                type="text"
-                value={customsBroker}
-                onChange={(event) => setCustomsBroker(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="createNote">備考</label>
-              <input
-                id="createNote"
-                type="text"
-                value={createNote}
-                onChange={(event) => setCreateNote(event.target.value)}
-              />
-            </div>
-          </div>
-          <div className="inline" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={createMutation.isPending}
-              onClick={() => {
-                resetMessages();
-                if (!poId) {
-                  setError(new Error('発注を選択してください'));
-                  return;
-                }
-                createMutation.mutate({
-                  purchaseOrderId: poId,
-                  appliedDate: appliedDate || undefined,
-                  applicationType: applicationType || undefined,
-                  customsBroker: customsBroker || undefined,
-                  note: createNote || undefined,
-                });
-              }}
-            >
-              {createMutation.isPending ? '登録中…' : '輸入申請を登録'}
-            </button>
-          </div>
-      </section>
-
-      <section className="card">
-        <div className="card-header">
-          <div>
-            <h2 className="card-title">輸入申請一覧</h2>
-            <p className="card-subtitle">申請書類と通関の進み具合を確認します</p>
-          </div>
-        </div>
-        {applicationsQuery.isLoading ? <LoadingState /> : null}
-        {applicationsQuery.isError ? (
-          <div className="card-pad">
-            <ErrorAlert error={applicationsQuery.error} />
-          </div>
-        ) : null}
-        {applicationsQuery.data ? (
-          applicationsQuery.data.items.length === 0 ? (
-            <div className="empty-state">輸入申請はまだありません</div>
-          ) : (
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>申請番号</th>
-                    <th>発注番号</th>
-                    <th>申請種別</th>
-                    <th>申請日</th>
-                    <th>確認完了日</th>
-                    <th>輸入許可日</th>
-                    <th>状態</th>
-                    <th>書類</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {applicationsQuery.data.items.map((application) => (
-                    <tr key={application.id}>
-                      <td className="mono">{application.applicationNo}</td>
-                      <td className="mono">{application.purchaseOrderNo ?? '—'}</td>
-                      <td>{application.applicationType}</td>
-                      <td className="nowrap">{formatDate(application.appliedDate)}</td>
-                      <td className="nowrap">{formatDate(application.confirmedDate)}</td>
-                      <td className="nowrap">{formatDate(application.importPermitDate)}</td>
-                      <td>
-                        <StatusPill status={application.status} />
-                      </td>
-                      <td>
-                        {application.documents.map((document) => (
-                          <div key={document.id} className="subtle">
-                            {document.documentName}
-                          </div>
-                        ))}
-                      </td>
-                      <td className="align-right">
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => selectApplication(application)}
-                        >
-                          詳細
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        ) : null}
-      </section>
-
-      {selectedApplication ? (
-        <section className="card card-pad">
-          <div className="inline" style={{ justifyContent: 'space-between' }}>
-            <h2 className="section-title" style={{ marginBottom: 0 }}>
-              {selectedApplication.applicationNo} のステータス更新
-            </h2>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setSelectedApplication(null)}
-            >
-              閉じる
-            </button>
-          </div>
-          <div className="form-grid" style={{ marginTop: 16 }}>
-            <div className="field">
-              <label htmlFor="status">確認状況</label>
-              <select id="status" value={status} onChange={(event) => setStatus(event.target.value)}>
-                {STATUS_OPTIONS.map((option) => (
-                  <option key={option} value={option}>
-                    {option}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="confirmedDate">確認完了日</label>
-              <input
-                id="confirmedDate"
-                type="date"
-                value={confirmedDate}
-                onChange={(event) => setConfirmedDate(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="importPermitDate">輸入許可日</label>
-              <input
-                id="importPermitDate"
-                type="date"
-                value={importPermitDate}
-                onChange={(event) => setImportPermitDate(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="declarationNo">申告番号</label>
-              <input
-                id="declarationNo"
-                type="text"
-                value={declarationNo}
-                onChange={(event) => setDeclarationNo(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="updateBroker">通関業者</label>
-              <input
-                id="updateBroker"
-                type="text"
-                value={customsBroker}
-                onChange={(event) => setCustomsBroker(event.target.value)}
-              />
-            </div>
-            <div className="field">
-              <label htmlFor="updateNote">備考（差戻し理由など）</label>
-              <input
-                id="updateNote"
-                type="text"
-                value={updateNote}
-                onChange={(event) => setUpdateNote(event.target.value)}
-              />
-            </div>
-          </div>
-          <div className="inline" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={updateMutation.isPending}
-              onClick={() => {
-                resetMessages();
-                updateMutation.mutate(selectedApplication);
-              }}
-            >
-              {updateMutation.isPending ? '更新中…' : 'ステータスを更新'}
-            </button>
-          </div>
-        </section>
-      ) : null}
-    </main>
-  );
+export function ImportsPage(){
+  const queryClient=useQueryClient();const [searchParams]=useSearchParams();const orderId=searchParams.get('orderId')??'';
+  const [showCreate,setShowCreate]=useState(false);const [selected,setSelected]=useState<ImportApplication|null>(null);
+  const [poId,setPoId]=useState('');const [appliedDate,setAppliedDate]=useState('');const [applicationType,setApplicationType]=useState('輸入申請（種別は要確認）');
+  const [customsBroker,setCustomsBroker]=useState('');const [mhlwNo,setMhlwNo]=useState('');const [carrierDate,setCarrierDate]=useState('');const [awbNo,setAwbNo]=useState('');const [note,setNote]=useState('');
+  const [status,setStatus]=useState('申請済');const [confirmedDate,setConfirmedDate]=useState('');const [permitDate,setPermitDate]=useState('');const [declarationNo,setDeclarationNo]=useState('');
+  const [message,setMessage]=useState<string|null>(null);const [error,setError]=useState<unknown>(null);
+  const applications=useQuery({queryKey:['import-applications'],queryFn:()=>getImportApplications()});
+  const purchaseOrders=useQuery({queryKey:['purchase-orders'],queryFn:()=>getPurchaseOrders()});
+  const brokers=useQuery({queryKey:['customs-brokers-select'],queryFn:()=>getMasterRows('customs_brokers',{limit:100,offset:0,isActive:true,sort:'broker_code',order:'asc'})});
+  const orderDetail=useQuery({queryKey:['sales-order-detail',orderId],queryFn:()=>getSalesOrderDetail(orderId),enabled:Boolean(orderId)});
+  useEffect(()=>{const po=orderDetail.data?.purchaseOrders[0];if(po){setPoId(po.id);setShowCreate(true)}},[orderDetail.data]);
+  const brokerOptions=(brokers.data?.items??[]).map(row=>({id:row.id,code:String(row.values.broker_code??''),name:String(row.values.broker_name??'')}));
+  const createMutation=useMutation({mutationFn:createImportApplication,onSuccess:async()=>{setMessage('追加しました');setShowCreate(false);setError(null);await queryClient.invalidateQueries({queryKey:['import-applications']});},onError:setError});
+  const updateMutation=useMutation({mutationFn:()=>{if(!selected)throw new Error('輸入申請が選択されていません');return updateImportApplicationStatus(selected.id,{mhlwStatus:status,confirmedDate:confirmedDate||undefined,importPermitDate:permitDate||undefined,declarationNo:declarationNo||undefined,customsBroker:customsBroker||undefined,mhlwApplicationNo:mhlwNo||undefined,carrierSubmittedDate:carrierDate||undefined,awbNo:awbNo||undefined,note:note||undefined})},onSuccess:async(a)=>{setMessage(`輸入申請 ${a.applicationNo} を更新しました`);setSelected(null);setError(null);await queryClient.invalidateQueries({queryKey:['import-applications']});},onError:setError});
+  const openEdit=(a:ImportApplication)=>{setSelected(a);setStatus(a.mhlwStatus);setConfirmedDate(a.confirmedDate??'');setPermitDate(a.importPermitDate??'');setDeclarationNo(a.declarationNo??'');setCustomsBroker(a.customsBroker??'');setMhlwNo(a.mhlwApplicationNo??'');setCarrierDate(a.carrierSubmittedDate??'');setAwbNo(a.awbNo??'');setNote(a.note??'');setError(null)};
+  const BrokerSelect=({id}:{id:string})=><select id={id} value={customsBroker} onChange={e=>setCustomsBroker(e.target.value)}><option value="">選択してください</option>{brokerOptions.map(b=><option key={b.id} value={b.name}>{b.code}：{b.name}</option>)}</select>;
+  const exportCsv=async()=>{const exportItems=(await getImportApplications({limit:200,offset:0})).items;downloadCsv(`import-applications-${new Date().toISOString().slice(0,10)}.csv`,['purchase_order_id','application_type','applied_date','mhlw_status','confirmed_date','customs_broker','mhlw_application_no','carrier_submitted_date','awb_no','import_permit_date','declaration_no','note'],exportItems.map(a=>({purchase_order_id:a.purchaseOrderId,application_type:a.applicationType,applied_date:a.appliedDate??'',mhlw_status:a.mhlwStatus,confirmed_date:a.confirmedDate??'',customs_broker:a.customsBroker??'',mhlw_application_no:a.mhlwApplicationNo??'',carrier_submitted_date:a.carrierSubmittedDate??'',awb_no:a.awbNo??'',import_permit_date:a.importPermitDate??'',declaration_no:a.declarationNo??'',note:a.note??''})))};
+  const importCsv=async(rows:CsvRow[])=>{for(let index=0;index<rows.length;index+=1){const row=rows[index];const created=await createImportApplication({purchaseOrderId:required(row,'purchase_order_id',index+2),applicationType:row.application_type||undefined,appliedDate:row.applied_date||undefined,customsBroker:row.customs_broker||undefined,mhlwApplicationNo:row.mhlw_application_no||undefined,carrierSubmittedDate:row.carrier_submitted_date||undefined,awbNo:row.awb_no||undefined,note:row.note||undefined});await updateImportApplicationStatus(created.id,{mhlwStatus:row.mhlw_status||row.status||'申請済',confirmedDate:row.confirmed_date||undefined,customsBroker:row.customs_broker||undefined,mhlwApplicationNo:row.mhlw_application_no||undefined,carrierSubmittedDate:row.carrier_submitted_date||undefined,awbNo:row.awb_no||undefined,importPermitDate:row.import_permit_date||undefined,declarationNo:row.declaration_no||undefined,note:row.note||undefined})}await queryClient.invalidateQueries({queryKey:['import-applications']})};
+  return <main className="page"><PageHeader eyebrow="IMPORT" title="輸入" description="輸入申請の登録内容と進捗を管理します。" showDate={false} actions={<><CsvTransferButtons onExport={exportCsv} onImport={importCsv} onMessage={(next,caught)=>{setMessage(next||null);setError(caught??null)}}/><button className="btn btn-primary" onClick={()=>{setSelected(null);setShowCreate(true);setError(null)}}>＋ 輸入申請を登録</button></>}/>
+    {message?<SuccessAlert message={message} onDismiss={()=>setMessage(null)}/>:null}{error?<ErrorToast error={error} onDismiss={()=>setError(null)}/>:null}
+    <section className="card"><div className="card-header"><div><h2 className="card-title">輸入申請一覧</h2><p className="card-subtitle">申請書類と通関の進捗です</p></div></div>
+      {applications.isLoading?<LoadingState/>:null}{applications.isError?<div className="card-pad"><ErrorAlert error={applications.error}/></div>:null}
+      {applications.data?.items.length===0?<div className="empty-state">輸入申請はまだありません</div>:null}
+      {applications.data?.items.length?<div className="table-wrap"><table className="data-table"><thead><tr><th>申請番号</th><th>発注番号</th><th>申請種別</th><th>AWB</th><th>薬監書類 送付日</th><th>薬監書類 返送日</th><th>厚生局申請番号</th><th>通関業者</th><th>輸入許可日</th><th>状態</th><th/></tr></thead><tbody>{applications.data.items.map(a=><tr key={a.id} className={selected?.id===a.id?'is-selected':undefined} aria-selected={selected?.id===a.id}><td className="mono">{a.applicationNo}</td><td className="mono">{a.purchaseOrderNo??'—'}</td><td>{a.applicationType}</td><td className="mono">{a.awbNo??'—'}</td><td>{formatDate(a.appliedDate)}</td><td>{formatDate(a.confirmedDate)}</td><td className="mono">{a.mhlwApplicationNo??'—'}</td><td>{a.customsBroker??'—'}</td><td>{formatDate(a.importPermitDate)}</td><td><StatusPill status={a.status}/></td><td><button className="btn btn-secondary btn-sm" onClick={()=>openEdit(a)}>編集</button></td></tr>)}</tbody></table></div>:null}
+    </section>
+    {showCreate?<div className="app-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setShowCreate(false)}}><section className="app-modal app-modal-wide" role="dialog" aria-modal="true"><div className="app-modal-header"><h2>輸入申請を登録</h2><button className="app-modal-close" onClick={()=>setShowCreate(false)}>×</button></div><div className="form-grid">
+      <div className="field span-2"><label>発注</label><select value={poId} onChange={e=>setPoId(e.target.value)}><option value="">選択してください</option>{(purchaseOrders.data?.items??[]).map(po=><option key={po.id} value={po.id}>{po.poNo}：{po.supplierName}</option>)}</select></div>
+      <div className="field"><label>薬監書類 送付日</label><input type="date" value={appliedDate} onChange={e=>setAppliedDate(e.target.value)}/></div><div className="field"><label>申請種別</label><input value={applicationType} onChange={e=>setApplicationType(e.target.value)}/></div>
+      <div className="field"><label>厚生局オンライン申請番号</label><input value={mhlwNo} onChange={e=>setMhlwNo(e.target.value)}/></div><div className="field"><label>輸送業者へ薬監提出日</label><input type="date" value={carrierDate} onChange={e=>setCarrierDate(e.target.value)}/></div>
+      <div className="field"><label>AWB（航空運送状番号）</label><input value={awbNo} onChange={e=>setAwbNo(e.target.value)} placeholder="例：123-45678901"/></div><div className="field"><label>通関業者</label><BrokerSelect id="createBroker"/></div><div className="field span-2"><label>備考</label><input value={note} onChange={e=>setNote(e.target.value)}/></div>
+    </div><div className="app-modal-actions"><button className="btn btn-secondary" onClick={()=>setShowCreate(false)}>キャンセル</button><button className="btn btn-primary" disabled={!poId||createMutation.isPending} onClick={()=>createMutation.mutate({purchaseOrderId:poId,appliedDate:appliedDate||undefined,applicationType,customsBroker:customsBroker||undefined,mhlwApplicationNo:mhlwNo||undefined,carrierSubmittedDate:carrierDate||undefined,awbNo:awbNo||undefined,note:note||undefined})}>{createMutation.isPending?'登録中…':'輸入申請を登録'}</button></div></section></div>:null}
+    {selected?<div className="app-modal-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget)setSelected(null)}}><section className="app-modal app-modal-wide" role="dialog" aria-modal="true"><div className="app-modal-header"><h2>{selected.applicationNo} の輸入申請編集</h2><button className="app-modal-close" onClick={()=>setSelected(null)}>×</button></div><div className="form-grid">
+      <div className="field"><label>確認状況</label><div className="import-status-control"><OptionSelect listKey="mhlw_status" value={status} onChange={next=>setStatus(next??'')} emptyLabel="確認状況を選択" required/></div></div><div className="field"><label>薬監書類 返送日</label><input type="date" value={confirmedDate} onChange={e=>setConfirmedDate(e.target.value)}/></div>
+      <div className="field"><label>厚生局オンライン申請番号</label><input value={mhlwNo} onChange={e=>setMhlwNo(e.target.value)}/></div><div className="field"><label>輸送業者へ薬監提出日</label><input type="date" value={carrierDate} onChange={e=>setCarrierDate(e.target.value)}/></div>
+      <div className="field"><label>輸入許可日</label><input type="date" value={permitDate} onChange={e=>setPermitDate(e.target.value)}/></div><div className="field"><label>申告番号</label><input value={declarationNo} onChange={e=>setDeclarationNo(e.target.value)}/></div>
+      <div className="field"><label>AWB（航空運送状番号）</label><input value={awbNo} onChange={e=>setAwbNo(e.target.value)} placeholder="例：123-45678901"/></div><div className="field"><label>通関業者</label><BrokerSelect id="editBroker"/></div><div className="field span-2"><label>備考</label><input value={note} onChange={e=>setNote(e.target.value)}/></div>
+    </div><div className="app-modal-actions"><button className="btn btn-secondary" onClick={()=>setSelected(null)}>キャンセル</button><button className="btn btn-primary" disabled={updateMutation.isPending||!status} onClick={()=>updateMutation.mutate()}>{updateMutation.isPending?'更新中…':'更新する'}</button></div></section></div>:null}
+  </main>;
 }

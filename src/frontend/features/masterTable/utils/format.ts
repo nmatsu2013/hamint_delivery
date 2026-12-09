@@ -6,6 +6,22 @@ export interface FormattedCell {
   fullText?: string;
 }
 
+export const OPTION_LIST_KEY_LABELS: Record<string, string> = {
+  progress: '在庫確認進捗',
+  presence: '有無',
+  region: '地域',
+  sales_rep: '営業担当',
+  necessity: '要否',
+  deal_type: '取引区分',
+  order_unit: '受注単位',
+  order_channel: '受注方法',
+  invoice_send_method: '請求書送付方法',
+  carrier: '輸送業者',
+  mhlw_status: '薬監申請状態',
+  customs_status: '通関状態',
+  note_tag: 'メモタグ',
+};
+
 export function formatMasterValue(
   column: MasterTableColumn,
   value: unknown,
@@ -16,6 +32,16 @@ export function formatMasterValue(
   }
   if (value === '') {
     return { kind: 'empty', text: '（空）' };
+  }
+  if (column.name === 'list_key') {
+    const key = String(value);
+    const label = OPTION_LIST_KEY_LABELS[key];
+    return { kind: 'text', text: label ? `${key}（${label}）` : key };
+  }
+  if (column.name === 'calculation_method') {
+    const labels: Record<string, string> = { fixed: '定額', rate: '率', actual: '実費' };
+    const method = String(value);
+    return { kind: 'text', text: labels[method] ? `${method}（${labels[method]}）` : method };
   }
 
   switch (column.dataType) {
@@ -99,7 +125,15 @@ export function formatJson(value: unknown): string {
 }
 
 export function representativeValue(row: MasterTableRow): string {
-  const candidates = ['order_no', 'po_no', 'invoice_no', 'application_no', 'shipment_no', 'lot_no'];
+  const candidates = [
+    'order_no',
+    'po_no',
+    'invoice_no',
+    'application_no',
+    'shipment_no',
+    'lot_no',
+    'quotation_no',
+  ];
   for (const key of candidates) {
     const value = row.values[key];
     if (value !== null && value !== undefined && value !== '') {

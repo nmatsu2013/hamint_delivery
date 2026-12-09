@@ -2,18 +2,23 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '../components/elements/PageHeader';
+import { OptionSelect } from '../components/elements/OptionSelect';
 import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/StateViews';
 import { getSalesOrderDetail, getSalesOrders } from '../features/salesOrders/api/salesOrdersApi';
-import { getPurchaseOrders } from '../features/purchaseOrders/api/purchaseOrdersApi';
+import { getPurchaseOrder, getPurchaseOrders } from '../features/purchaseOrders/api/purchaseOrdersApi';
 import { getAvailableLots } from '../features/warehouse/api/warehouseApi';
 import {
+  createDirectShipment,
   createDomesticShipment,
   createInternationalShipment,
+  getShipment,
   getShipments,
   markShipmentDelivered,
+  updateShipment,
 } from '../features/shipments/api/shipmentsApi';
 import { ShipmentsTable } from '../features/shipments/components/ShipmentsTable';
 import { formatNumber, todayInputValue } from '../lib/format';
+import type { ShipmentSummary } from '../types/api';
 
 interface DomesticLineInput {
   lotId: string;
@@ -38,13 +43,49 @@ export function ShipmentsPage() {
   const [transportMode, setTransportMode] = useState('航空便');
   const [etd, setEtd] = useState('');
   const [eta, setEta] = useState('');
+
+  // 直送ステート
+  const [directPoId, setDirectPoId] = useState('');
+  const [directOrderId, setDirectOrderId] = useState(orderIdParam);
+  const [directCarrier, setDirectCarrier] = useState<string | null>(null);
+  const [directBlAwbNo, setDirectBlAwbNo] = useState('');
+  const [directBookedDate, setDirectBookedDate] = useState('');
+  const [directEtd, setDirectEtd] = useState('');
+  const [directShippedDate, setDirectShippedDate] = useState('');
+  const [directScheduledDeliveryDate, setDirectScheduledDeliveryDate] = useState('');
+  const [directNote, setDirectNote] = useState('');
+
+  // 一覧絞り込み & 編集ステート
+  const [directionFilter, setDirectionFilter] = useState('');
+  const [editingShipmentId, setEditingShipmentId] = useState<string | null>(null);
+  const [editCarrier, setEditCarrier] = useState('');
+  const [editDirection, setEditDirection] = useState<'domestic' | 'international' | 'direct'>('direct');
+  const [editBlAwbNo, setEditBlAwbNo] = useState('');
+  const [editBookedDate, setEditBookedDate] = useState('');
+  const [editEtd, setEditEtd] = useState('');
+  const [editShippedDate, setEditShippedDate] = useState('');
+  const [editScheduledDeliveryDate, setEditScheduledDeliveryDate] = useState('');
+  const [editNote, setEditNote] = useState('');
+
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
 
-  const shipmentsQuery = useQuery({ queryKey: ['shipments'], queryFn: () => getShipments() });
+  const shipmentsQuery = useQuery({
+    queryKey: ['shipments', directionFilter],
+    queryFn: () => getShipments({ direction: directionFilter || undefined }),
+  });
   const ordersQuery = useQuery({
     queryKey: ['sales-orders', '入荷済'],
     queryFn: () => getSalesOrders({ status: '入荷済', limit: 200 }),
+  });
+  const allOrdersQuery = useQuery({
+    queryKey: ['sales-orders', 'all-for-direct'],
+    queryFn: () => getSalesOrders({ limit: 200 }),
+  });
+  const directPoDetailQuery = useQuery({
+    queryKey: ['purchase-order', directPoId],
+    queryFn: () => getPurchaseOrder(directPoId),
+    enabled: Boolean(directPoId),
   });
   const orderDetailQuery = useQuery({
     queryKey: ['sales-order-detail', orderId],
@@ -118,6 +159,80 @@ export function ShipmentsPage() {
     },
     onError: (caught) => setError(caught),
   });
+
+  const directMutation = useMutation({
+    mutationFn: createDirectShipment,
+    onSuccess: (shipment) => {
+      setMessage(`直送を登録しました：${shipment.shipmentNo}`);
+      setError(null);
+      setDirectBlAwbNo('');
+      setDirectNote('');
+      invalidate();
+      void queryClient.invalidateQueries({ queryKey: ['purchase-orders'] });
+    },
+    onError: (caught) => setError(caught),
+  });
+
+  const updateShipmentMutation = useMutation({
+    mutationFn: () => {
+      if (!editingShipmentId) throw new Error('配送が選択されていません');
+      return updateShipment(editingShipmentId, {
+        carrier: editCarrier || null,
+        blAwbNo: editBlAwbNo || null,
+        carrierBookedDate: editBookedDate || null,
+        etd: editEtd || null,
+        shippedDate: editShippedDate || null,
+        scheduledDeliveryDate: editScheduledDeliveryDate || null,
+        note: editNote || null,
+      });
+    },
+    onSuccess: (shipment) => {
+      setMessage(`配送 ${shipment.shipmentNo} を更新しました`);
+      setError(null);
+      setEditingShipmentId(null);
+      invalidate();
+    },
+    onError: (caught) => setError(caught),
+  });
+
+  const startEditShipment = async (summary: ShipmentSummary) => {
+    setMessage(null);
+    setError(null);
+    try {
+      const detail = await getShipment(summary.id);
+      setEditingShipmentId(detail.id);
+      setEditDirection(detail.direction);
+      setEditCarrier(detail.carrier ?? '');
+      setEditBlAwbNo(detail.blAwbNo ?? '');
+      setEditBookedDate(detail.carrierBookedDate ?? '');
+      setEditEtd(detail.etd ?? '');
+      setEditShippedDate(detail.shippedDate ?? '');
+      setEditScheduledDeliveryDate(detail.scheduledDeliveryDate ?? '');
+      setEditNote(detail.note ?? '');
+    } catch (caught) {
+      setError(caught);
+    }
+  };
+
+  const submitDirect = () => {
+    setMessage(null);
+    setError(null);
+    if (!directPoId || !directOrderId || !directCarrier) {
+      setError(new Error('発注・受注・輸送業者は必須です'));
+      return;
+    }
+    directMutation.mutate({
+      purchaseOrderId: directPoId,
+      salesOrderId: directOrderId,
+      carrier: directCarrier,
+      blAwbNo: directBlAwbNo || undefined,
+      carrierBookedDate: directBookedDate || undefined,
+      etd: directEtd || undefined,
+      shippedDate: directShippedDate || undefined,
+      scheduledDeliveryDate: directScheduledDeliveryDate || undefined,
+      note: directNote || undefined,
+    });
+  };
 
   const submitDomestic = () => {
     setMessage(null);
@@ -193,7 +308,7 @@ export function ShipmentsPage() {
         showDate={false}
       />
 
-      {message ? <SuccessAlert message={message} /> : null}
+      {message ? <SuccessAlert message={message} onDismiss={() => setMessage(null)} /> : null}
       {error ? <ErrorAlert error={error} /> : null}
 
       <section className="card card-pad">
@@ -429,11 +544,140 @@ export function ShipmentsPage() {
           </div>
       </section>
 
+      <section className="card card-pad">
+        <h2 className="section-title">直送を登録（韓国メーカー → クリニック）</h2>
+        <div className="form-grid">
+          <div className="field">
+            <label htmlFor="directPoId">発注</label>
+            <select
+              id="directPoId"
+              value={directPoId}
+              onChange={(event) => setDirectPoId(event.target.value)}
+            >
+              <option value="">選択してください</option>
+              {(poQuery.data?.items ?? []).map((po) => (
+                <option key={po.id} value={po.id}>
+                  {po.poNo}：{po.supplierName}（{po.status}）
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor="directOrderId">ひもづく受注</label>
+            <select
+              id="directOrderId"
+              value={directOrderId}
+              onChange={(event) => setDirectOrderId(event.target.value)}
+            >
+              <option value="">選択してください</option>
+              {(allOrdersQuery.data?.items ?? [])
+                .filter((o) => o.status !== '取消')
+                .map((order) => (
+                  <option key={order.id} value={order.id}>
+                    {order.orderNo}：{order.customerName}
+                  </option>
+                ))}
+            </select>
+            {directPoDetailQuery.data ? (
+              <span className="field-hint">
+                発注明細数：{directPoDetailQuery.data.lines.length}件
+              </span>
+            ) : null}
+          </div>
+          <div className="field">
+            <label htmlFor="directCarrier">輸送業者</label>
+            <OptionSelect
+              id="directCarrier"
+              listKey="carrier"
+              value={directCarrier}
+              onChange={setDirectCarrier}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="directBookedDate">輸送業者予約日</label>
+            <input
+              id="directBookedDate"
+              type="date"
+              value={directBookedDate}
+              onChange={(event) => setDirectBookedDate(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="directEtd">発送予定日</label>
+            <input
+              id="directEtd"
+              type="date"
+              value={directEtd}
+              onChange={(event) => setDirectEtd(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="directShippedDate">発送日</label>
+            <input
+              id="directShippedDate"
+              type="date"
+              value={directShippedDate}
+              onChange={(event) => setDirectShippedDate(event.target.value)}
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="directBlAwbNo">AWB 番号</label>
+            <input
+              id="directBlAwbNo"
+              type="text"
+              value={directBlAwbNo}
+              onChange={(event) => setDirectBlAwbNo(event.target.value)}
+              placeholder="予約段階では未入力可"
+            />
+          </div>
+          <div className="field">
+            <label htmlFor="directScheduledDeliveryDate">配達予定日</label>
+            <input
+              id="directScheduledDeliveryDate"
+              type="date"
+              value={directScheduledDeliveryDate}
+              onChange={(event) => setDirectScheduledDeliveryDate(event.target.value)}
+            />
+          </div>
+          <div className="field span-2">
+            <label htmlFor="directNote">配送に関する備考</label>
+            <input
+              id="directNote"
+              type="text"
+              value={directNote}
+              onChange={(event) => setDirectNote(event.target.value)}
+            />
+          </div>
+        </div>
+        <div className="inline" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={directMutation.isPending}
+            onClick={submitDirect}
+          >
+            {directMutation.isPending ? '登録中…' : '直送を登録'}
+          </button>
+        </div>
+      </section>
+
       <section className="card">
         <div className="card-header">
           <div>
             <h2 className="card-title">配送一覧</h2>
-            <p className="card-subtitle">国内配送・国際輸送の追跡状況です</p>
+            <p className="card-subtitle">国内配送・国際輸送・直送の追跡状況です</p>
+          </div>
+          <div className="field" style={{ minWidth: 180 }}>
+            <select
+              aria-label="区分で絞り込み"
+              value={directionFilter}
+              onChange={(event) => setDirectionFilter(event.target.value)}
+            >
+              <option value="">すべての区分</option>
+              <option value="domestic">国内配送</option>
+              <option value="international">国際輸送</option>
+              <option value="direct">直送（国際宅配）</option>
+            </select>
           </div>
         </div>
         {shipmentsQuery.isLoading ? <LoadingState /> : null}
@@ -447,9 +691,111 @@ export function ShipmentsPage() {
             items={shipmentsQuery.data.items}
             onDeliver={(id, deliveredDate) => deliverMutation.mutate({ id, deliveredDate })}
             delivering={deliverMutation.isPending}
+            onEdit={(shipment) => void startEditShipment(shipment)}
           />
         ) : null}
       </section>
+
+      {editingShipmentId ? (
+        <section className="card card-pad">
+          <div className="inline" style={{ justifyContent: 'space-between', marginBottom: 16 }}>
+            <h2 className="section-title" style={{ marginBottom: 0 }}>
+              輸送情報の編集
+            </h2>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setEditingShipmentId(null)}
+            >
+              閉じる
+            </button>
+          </div>
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="editCarrier">輸送業者</label>
+              {editDirection === 'direct' ? (
+                <OptionSelect
+                  id="editCarrier"
+                  listKey="carrier"
+                  value={editCarrier || null}
+                  onChange={(val) => setEditCarrier(val ?? '')}
+                />
+              ) : (
+                <input
+                  id="editCarrier"
+                  type="text"
+                  value={editCarrier}
+                  onChange={(event) => setEditCarrier(event.target.value)}
+                />
+              )}
+            </div>
+            <div className="field">
+              <label htmlFor="editBlAwbNo">AWB / BL 番号</label>
+              <input
+                id="editBlAwbNo"
+                type="text"
+                value={editBlAwbNo}
+                onChange={(event) => setEditBlAwbNo(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="editBookedDate">輸送業者予約日</label>
+              <input
+                id="editBookedDate"
+                type="date"
+                value={editBookedDate}
+                onChange={(event) => setEditBookedDate(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="editEtd">発送予定日（ETD）</label>
+              <input
+                id="editEtd"
+                type="date"
+                value={editEtd}
+                onChange={(event) => setEditEtd(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="editShippedDate">発送日</label>
+              <input
+                id="editShippedDate"
+                type="date"
+                value={editShippedDate}
+                onChange={(event) => setEditShippedDate(event.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="editScheduledDeliveryDate">配達予定日</label>
+              <input
+                id="editScheduledDeliveryDate"
+                type="date"
+                value={editScheduledDeliveryDate}
+                onChange={(event) => setEditScheduledDeliveryDate(event.target.value)}
+              />
+            </div>
+            <div className="field span-2">
+              <label htmlFor="editNote">配送に関する備考</label>
+              <input
+                id="editNote"
+                type="text"
+                value={editNote}
+                onChange={(event) => setEditNote(event.target.value)}
+              />
+            </div>
+          </div>
+          <div className="inline" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={updateShipmentMutation.isPending}
+              onClick={() => updateShipmentMutation.mutate()}
+            >
+              {updateShipmentMutation.isPending ? '更新中…' : '輸送情報を保存'}
+            </button>
+          </div>
+        </section>
+      ) : null}
     </main>
   );
 }

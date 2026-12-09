@@ -1,6 +1,6 @@
 import type { SalesOrderLineStatus, SalesOrderStatus } from './status.js';
 
-export type PaymentStatusLabel = '未請求' | '未入金（請求済）' | '入金済';
+export type PaymentStatusLabel = '未請求' | '請求済み' | '入金保留' | '入金済み';
 
 export interface SalesOrderLineEntity {
   id: string;
@@ -13,9 +13,16 @@ export interface SalesOrderLineEntity {
   supplierId?: string;
   quantity: number;
   unitPrice: number;
+  listUnitPrice?: number | null;
+  discountRate?: number | null;
+  priceSource?: 'customer_price'|'discount_rate'|'standard'|'manual'|null;
   currency: string;
   lineStatus: SalesOrderLineStatus;
   shippedQuantity: number;
+  orderUnit: string | null; // order_unit（G）
+  pieceQty: number | null; // piece_qty（H / AQ）
+  productNote: string | null; // product_note（J）
+  stockCheckStatus: string | null; // stock_check_status（K）
   isActive: boolean;
 }
 
@@ -32,6 +39,10 @@ export interface SalesOrderEntity {
   totalAmount: number;
   currency: string;
   note: string | null;
+  salesRep: string | null; // sales_rep（D）
+  orderChannel: string | null; // order_channel（M）
+  dealType: string | null; // deal_type（X）
+  billingNote: string | null; // billing_note（I）
   isActive: boolean;
   lines: SalesOrderLineEntity[];
   paymentStatus?: PaymentStatusLabel;
@@ -55,11 +66,16 @@ export interface SalesOrderSummaryEntity {
   mainProductName: string;
   lineCount: number;
   paymentStatus: PaymentStatusLabel;
+  salesRep: string | null;
 }
 
 export interface CreateSalesOrderLineInput {
   productId: string;
   quantity: number;
+  orderUnit?: string | null;
+  /** 省略時は quantity × 製品の入数（packQty） */
+  pieceQty?: number | null;
+  productNote?: string | null;
 }
 
 export interface CreateSalesOrderInput {
@@ -67,7 +83,27 @@ export interface CreateSalesOrderInput {
   shipToId: string;
   requestedDate?: string;
   note?: string;
+  salesRep?: string | null;
+  orderChannel?: string | null;
+  dealType?: string | null;
+  billingNote?: string | null;
   lines: CreateSalesOrderLineInput[];
+}
+
+export interface UpdateSalesOrderManagementLineInput {
+  id: string; // 受注明細ID（この受注の明細であること）
+  orderUnit?: string | null;
+  pieceQty?: number | null;
+  productNote?: string | null;
+  stockCheckStatus?: string | null;
+}
+
+export interface UpdateSalesOrderManagementInput {
+  salesRep?: string | null;
+  orderChannel?: string | null;
+  dealType?: string | null;
+  billingNote?: string | null;
+  lines?: UpdateSalesOrderManagementLineInput[];
 }
 
 export function calculateTotalAmount(

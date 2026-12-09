@@ -3,7 +3,11 @@ import type { AppEnv } from './app-env.js';
 import type { Services } from '../service/services.js';
 import { parseJson, parseQuery, requireUuid } from './validation.js';
 import { SalesOrderListQuerySchema } from './dto/query.schemas.js';
-import { CreateSalesOrderSchema } from './dto/request.schemas.js';
+import {
+  CreateOrderStatusNoteSchema,
+  CreateSalesOrderSchema,
+  UpdateSalesOrderManagementSchema,
+} from './dto/request.schemas.js';
 
 export function createSalesOrderRoutes(services: Services): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
@@ -22,14 +26,43 @@ export function createSalesOrderRoutes(services: Services): Hono<AppEnv> {
 
   routes.post('/', async (c) => {
     const body = await parseJson(c, CreateSalesOrderSchema);
-    const order = await services.salesOrders.createOrder(body, c.get('actor'));
-    return c.json(order, 201);
+    const header = c.req.header('Idempotency-Key');
+    const idempotencyKey = header ? requireUuid(header, 'Idempotency-Key') : undefined;
+    const result = await services.salesOrders.createOrder(body, c.get('actor'), idempotencyKey);
+    return c.json(result.order, result.created ? 201 : 200);
   });
 
   routes.patch('/:id/cancel', async (c) => {
     const id = requireUuid(c.req.param('id'), '受注');
     const order = await services.salesOrders.cancelOrder(id, c.get('actor'));
     return c.json(order);
+  });
+
+  routes.patch('/:id/management', async (c) => {
+    const id = requireUuid(c.req.param('id'), '受注');
+    const body = await parseJson(c, UpdateSalesOrderManagementSchema);
+    const order = await services.salesOrders.updateManagement(id, body, c.get('actor'));
+    return c.json(order);
+  });
+
+  routes.get('/:id/notes', async (c) => {
+    const id = requireUuid(c.req.param('id'), '受注');
+    const result = await services.salesOrders.listNotes(id);
+    return c.json(result);
+  });
+
+  routes.post('/:id/notes', async (c) => {
+    const id = requireUuid(c.req.param('id'), '受注');
+    const body = await parseJson(c, CreateOrderStatusNoteSchema);
+    const note = await services.salesOrders.addNote(id, body, c.get('actor'));
+    return c.json(note, 201);
+  });
+
+  routes.delete('/:id/notes/:noteId', async (c) => {
+    const id = requireUuid(c.req.param('id'), '受注');
+    const noteId = requireUuid(c.req.param('noteId'), '経過メモ');
+    await services.salesOrders.deleteNote(id, noteId, c.get('actor'));
+    return c.body(null, 204);
   });
 
   return routes;

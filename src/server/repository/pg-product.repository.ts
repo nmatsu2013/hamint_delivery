@@ -56,6 +56,11 @@ function mapProduct(row: ProductRow): ProductEntity {
   };
 }
 
+/** LIKEパターンのワイルドカードをエスケープする（SQLにはプレースホルダで渡す）。 */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
 const PRODUCT_SELECT = `
   select p.*, s.supplier_name
   from products p
@@ -68,6 +73,26 @@ export class PgProductRepository implements IProductRepository {
   async listActive(): Promise<ProductEntity[]> {
     const result = await this.db.query<ProductRow>(
       `${PRODUCT_SELECT} where p.is_active order by p.product_code asc`,
+    );
+    return result.rows.map(mapProduct);
+  }
+
+  async search(keyword: string, limit: number): Promise<ProductEntity[]> {
+    const pattern = `%${escapeLikePattern(keyword)}%`;
+    const result = await this.db.query<ProductRow>(
+      `${PRODUCT_SELECT}
+       where p.is_active
+         and (
+           p.product_code ilike $1
+           or p.product_name ilike $1
+           or p.product_name_kr ilike $1
+           or p.product_name_en ilike $1
+           or p.model_no ilike $1
+           or p.spec_note ilike $1
+         )
+       order by p.product_code asc
+       limit $2`,
+      [pattern, limit],
     );
     return result.rows.map(mapProduct);
   }

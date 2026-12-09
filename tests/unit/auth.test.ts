@@ -13,6 +13,14 @@ const env: Env = {
   CORS_ORIGIN: '*',
   LOGIN_USER_ID: 'hamint_user',
   LOGIN_PASSWORD: 'hamint_password',
+  AI_ORDER_ENABLED: false,
+  AI_SESSION_STORE: 'dynamodb',
+  DEEPSEEK_BASE_URL: 'https://api.deepseek.com',
+  USER_DAILY_LIMIT: 20,
+  GLOBAL_DAILY_LIMIT: 1000,
+  AI_SESSION_TTL_SECONDS: 86400,
+  AI_MAX_STEPS: 12,
+  AI_REQUEST_TIMEOUT_MS: 15000,
 };
 
 function createTestApp() {
@@ -42,7 +50,7 @@ describe('simple authentication', () => {
     expect(session.actor).toEqual(
       expect.objectContaining({ userId: 'hamint_user', name: 'hamint_user' }),
     );
-    expect(session.actor).not.toHaveProperty('role');
+    expect(session.actor).toHaveProperty('role', 'admin');
 
     const me = await app.request('/api/me', {
       headers: { Authorization: `Bearer ${session.token}` },

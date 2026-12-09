@@ -2,16 +2,24 @@ import { BusinessRuleViolationError } from '../domain/errors/domain.error.js';
 import type {
   InvoiceEntity,
   InvoiceLineEntity,
+  InvoicePaymentStatusHistoryEntity,
   InvoiceSummaryEntity,
   PaymentEntity,
+  UpdateInvoiceSendingInput,
 } from '../domain/entities/invoice.entity.js';
-import { normalizeInvoiceStatus } from '../domain/entities/status-mapper.js';
-import type { InvoiceStatus } from '../domain/entities/status.js';
+import {
+  normalizeInvoiceStatus,
+  normalizeSalesOrderLineStatus,
+} from '../domain/entities/status-mapper.js';
+import { PAYMENT_STATUS_LABEL, type InvoiceStatus, type InvoiceType, type PaymentStatus } from '../domain/entities/status.js';
 import type {
   IInvoiceRepository,
   InvoiceListParams,
+  UninvoicedOrderLine,
 } from '../domain/repositories/invoice.repository.interface.js';
+import { addDays } from '../config/date.js';
 import { toNumber, type Queryable } from './database.js';
+import { buildPartialUpdate } from './sql-support.js';
 
 interface InvoiceRow {
   id: string;
@@ -19,14 +27,30 @@ interface InvoiceRow {
   customer_id: string;
   customer_name?: string;
   invoice_date: string;
-  due_date: string;
+  due_date: string | null;
+  invoice_type: string;
+  billing_month: string | null;
+  closing_date: string | null;
+  sent_date: string | null;
+  send_method: string | null;
+  payment_notified_date: string | null;
+  document_url: string | null;
   amount: string;
   currency: string;
   status: string;
+  payment_status: PaymentStatus;
   is_active: boolean;
   created_at: string;
   updated_at: string;
 }
+
+const SENDING_COLUMNS = {
+  sentDate: 'sent_date',
+  sendMethod: 'send_method',
+  documentUrl: 'document_url',
+  paymentNotifiedDate: 'payment_notified_date',
+  dueDate: 'due_date',
+} as const;
 
 interface InvoiceLineRow {
   id: string;
@@ -124,6 +148,11 @@ export class PgInvoiceRepository implements IInvoiceRepository {
     return invoices;
   }
 
+  async findUnpaidByCustomerAndAmount(customerId:string,amount:number):Promise<InvoiceEntity[]>{
+    const result=await this.db.query<{id:string}>(`select id from invoices where customer_id=$1 and amount=$2 and payment_status<>'paid' and is_active`,[customerId,amount]);
+    const items:InvoiceEntity[]=[];for(const r of result.rows){const invoice=await this.findById(r.id);if(invoice)items.push(invoice);}return items;
+  }
+
   private async hydrate(row: InvoiceRow): Promise<InvoiceEntity> {
     const lineResult = await this.db.query<InvoiceLineRow>(
       `select il.*, p.product_name, sol.quantity
@@ -144,6 +173,7 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       0,
     );
     const salesOrderIds = await this.findOrderIdsByInvoiceId(row.id);
+    const invoiceType = (row.invoice_type === 'monthly' ? 'monthly' : 'per_order') as InvoiceType;
     return {
       id: row.id,
       invoiceNo: row.invoice_no,
@@ -151,9 +181,19 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       customerName: row.customer_name,
       invoiceDate: row.invoice_date,
       dueDate: row.due_date,
+      invoiceType,
+      billingMonth: row.billing_month,
+      closingDate: row.closing_date,
+      sentDate: row.sent_date,
+      sendMethod: row.send_method,
+      paymentNotifiedDate: row.payment_notified_date,
+      documentUrl: row.document_url,
+      paymentAlertDate: row.sent_date ? addDays(row.sent_date, 7) : null,
       amount: toNumber(row.amount),
       currency: row.currency,
       status: normalizeInvoiceStatus(row.status),
+      paymentStatus: row.payment_status,
+      paymentStatusLabel: PAYMENT_STATUS_LABEL[row.payment_status],
       isActive: row.is_active,
       lines: lineResult.rows.map(mapInvoiceLine),
       payments: paymentResult.rows.map(mapPayment),
@@ -163,6 +203,91 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
+  }
+
+  async findMonthlyByCustomerAndMonth(
+    customerId: string,
+    billingMonthFirstDay: string,
+  ): Promise<InvoiceEntity | null> {
+    const result = await this.db.query<{ id: string }>(
+      `select id from invoices
+       where customer_id = $1
+         and invoice_type = 'monthly'
+         and billing_month = $2
+         and is_active`,
+      [customerId, billingMonthFirstDay],
+    );
+    const id = result.rows[0]?.id;
+    return id ? this.findById(id) : null;
+  }
+
+  async findUninvoicedLinesByCustomerAndPeriod(
+    customerId: string,
+    from: string,
+    to: string,
+  ): Promise<UninvoicedOrderLine[]> {
+    const result = await this.db.query<{
+      id: string;
+      sales_order_id: string;
+      product_id: string;
+      product_code: string;
+      product_name: string;
+      model_no: string | null;
+      spec_note: string | null;
+      supplier_id: string | null;
+      quantity: number;
+      unit_price: string;
+      order_unit: string | null;
+      piece_qty: number | null;
+      product_note: string | null;
+      stock_check_status: string | null;
+      line_status: string;
+      note: string | null;
+      is_active: boolean;
+      currency: string;
+    }>(
+      `select sol.*, p.product_code, p.product_name, p.model_no, p.spec_note, p.supplier_id, so.currency
+       from sales_order_lines sol
+       join sales_orders so on so.id = sol.sales_order_id
+       join products p on p.id = sol.product_id
+       where so.customer_id = $1
+         and so.is_active
+         and sol.is_active
+         and so.status <> '取消'
+         and sol.line_status <> '取消'
+         and so.order_date >= $2
+         and so.order_date <= $3
+         and not exists (
+           select 1 from invoice_lines il
+           join invoices inv on inv.id = il.invoice_id
+           where il.sales_order_line_id = sol.id
+             and il.is_active
+             and inv.is_active
+         )
+       order by so.order_date asc, so.created_at asc, sol.id asc`,
+      [customerId, from, to],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      salesOrderId: row.sales_order_id,
+      productId: row.product_id,
+      productCode: row.product_code,
+      productName: row.product_name,
+      modelNo: row.model_no ?? undefined,
+      specNote: row.spec_note,
+      supplierId: row.supplier_id ?? undefined,
+      quantity: row.quantity,
+      unitPrice: toNumber(row.unit_price),
+      orderUnit: row.order_unit,
+      pieceQty: row.piece_qty,
+      productNote: row.product_note,
+      stockCheckStatus: row.stock_check_status,
+      lineStatus: normalizeSalesOrderLineStatus(row.line_status),
+      shippedQuantity: 0,
+      note: row.note,
+      isActive: row.is_active,
+      currency: row.currency,
+    }));
   }
 
   async generateInvoiceNo(date: Date): Promise<string> {
@@ -180,17 +305,26 @@ export class PgInvoiceRepository implements IInvoiceRepository {
   async save(invoice: InvoiceEntity, lines: InvoiceLineEntity[]): Promise<void> {
     await this.db.query(
       `insert into invoices
-        (id, invoice_no, customer_id, invoice_date, due_date, amount, currency, status, is_active)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,true)`,
+        (id, invoice_no, customer_id, invoice_date, due_date, invoice_type, billing_month, closing_date,
+         sent_date, send_method, payment_notified_date, document_url, amount, currency, status, payment_status, is_active)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,true)`,
       [
         invoice.id,
         invoice.invoiceNo,
         invoice.customerId,
         invoice.invoiceDate,
         invoice.dueDate,
+        invoice.invoiceType,
+        invoice.billingMonth,
+        invoice.closingDate,
+        invoice.sentDate,
+        invoice.sendMethod,
+        invoice.paymentNotifiedDate,
+        invoice.documentUrl,
         invoice.amount,
         invoice.currency,
         invoice.status,
+        invoice.paymentStatus,
       ],
     );
     for (const line of lines) {
@@ -214,6 +348,51 @@ export class PgInvoiceRepository implements IInvoiceRepository {
     await this.db.query(
       `update invoices set status = $2, updated_by = $3 where id = $1`,
       [id, status, actorId ?? null],
+    );
+  }
+
+  async updatePaymentStatus(id: string, status: PaymentStatus, changedOn: string, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update invoices set payment_status = $2,
+         payment_notified_date = case when payment_notified_date is null and $2 <> 'unpaid' then $3 else payment_notified_date end,
+         updated_by = $4 where id = $1`,
+      [id, status, changedOn, actorId ?? null],
+    );
+  }
+
+  async savePaymentStatusHistory(history: InvoicePaymentStatusHistoryEntity): Promise<void> {
+    await this.db.query(
+      `insert into invoice_payment_status_history
+       (id, invoice_id, from_status, to_status, changed_on, is_correction, note, payment_import_row_id, created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [history.id, history.invoiceId, history.fromStatus, history.toStatus, history.changedOn,
+       history.isCorrection, history.note, history.paymentImportRowId, history.createdBy],
+    );
+  }
+
+  async listPaymentStatusHistory(invoiceId: string): Promise<InvoicePaymentStatusHistoryEntity[]> {
+    const result = await this.db.query<{
+      id:string; invoice_id:string; from_status:PaymentStatus; to_status:PaymentStatus; changed_on:string;
+      is_correction:boolean; note:string|null; payment_import_row_id:string|null; created_at:string; created_by:string|null;
+    }>(`select * from invoice_payment_status_history where invoice_id = $1 order by created_at asc, id asc`, [invoiceId]);
+    return result.rows.map((row) => ({ id:row.id, invoiceId:row.invoice_id, fromStatus:row.from_status,
+      toStatus:row.to_status, changedOn:row.changed_on, isCorrection:row.is_correction, note:row.note,
+      paymentImportRowId:row.payment_import_row_id, createdAt:row.created_at, createdBy:row.created_by }));
+  }
+
+  async updateSending(
+    id: string,
+    input: UpdateInvoiceSendingInput,
+    actorId?: string,
+  ): Promise<void> {
+    const { sets, values } = buildPartialUpdate(input, SENDING_COLUMNS, 2);
+    if (sets.length === 0) {
+      return;
+    }
+    const actorIndex = values.length + 2;
+    await this.db.query(
+      `update invoices set ${sets.join(', ')}, updated_by = $${actorIndex} where id = $1`,
+      [id, ...values, actorId ?? null],
     );
   }
 
@@ -264,6 +443,19 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       values.push(params.status);
       conditions.push(`inv.status = $${values.length}`);
     }
+    if (params.invoiceType) {
+      values.push(params.invoiceType);
+      conditions.push(`inv.invoice_type = $${values.length}`);
+    }
+    if (params.billingMonth) {
+      values.push(`${params.billingMonth}-01`);
+      conditions.push(`inv.billing_month = $${values.length}`);
+    }
+    if (params.unsent === true) {
+      conditions.push('inv.sent_date is null');
+    } else if (params.unsent === false) {
+      conditions.push('inv.sent_date is not null');
+    }
     values.push(params.limit, params.offset);
     const limitIndex = values.length - 1;
     const offsetIndex = values.length;
@@ -301,15 +493,25 @@ export class PgInvoiceRepository implements IInvoiceRepository {
     const items = result.rows.map((row) => {
       const amount = toNumber(row.amount);
       const paidAmount = toNumber(row.paid_amount);
+      const invoiceType = (row.invoice_type === 'monthly' ? 'monthly' : 'per_order') as InvoiceType;
       return {
         id: row.id,
         invoiceNo: row.invoice_no,
         customerName: row.customer_name ?? '',
         invoiceDate: row.invoice_date,
         dueDate: row.due_date,
+        invoiceType,
+        billingMonth: row.billing_month,
+        sentDate: row.sent_date,
+        sendMethod: row.send_method,
+        paymentNotifiedDate: row.payment_notified_date,
+        paymentAlertDate: row.sent_date ? addDays(row.sent_date, 7) : null,
+        documentUrl: row.document_url,
         amount,
         currency: row.currency,
         status: normalizeInvoiceStatus(row.status) as InvoiceStatus,
+        paymentStatus: row.payment_status,
+        paymentStatusLabel: PAYMENT_STATUS_LABEL[row.payment_status],
         paidAmount,
         unpaidAmount: Math.max(amount - paidAmount, 0),
         orderNos: row.order_nos ?? [],

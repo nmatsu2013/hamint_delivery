@@ -5,9 +5,11 @@ import type { PurchaseOrderSummary } from '../../../types/api';
 export function PurchaseOrdersTable({
   items,
   showAmount,
+  onEdit,
 }: {
   items: PurchaseOrderSummary[];
   showAmount: boolean;
+  onEdit?: (po: PurchaseOrderSummary) => void;
 }) {
   if (items.length === 0) {
     return <div className="empty-state">発注はまだありません</div>;
@@ -22,9 +24,12 @@ export function PurchaseOrdersTable({
             <th>発注日</th>
             <th>納期回答</th>
             <th>状態</th>
+            <th>箱</th>
+            <th>PL</th>
             <th className="align-right">明細</th>
             <th className="align-right">数量</th>
             {showAmount ? <th className="align-right">金額</th> : null}
+            {onEdit ? <th /> : null}
           </tr>
         </thead>
         <tbody>
@@ -37,11 +42,24 @@ export function PurchaseOrdersTable({
               <td>
                 <StatusPill status={po.status} />
               </td>
+              <td>{po.boxStatus ?? '—'}</td>
+              <td>{po.packingListStatus ?? '—'}</td>
               <td className="align-right">{formatNumber(po.lineCount)}</td>
               <td className="align-right">{formatNumber(po.totalQuantity)}</td>
               {showAmount ? (
                 <td className="align-right amount">
                   {formatCurrency(po.totalAmount, po.currency)}
+                </td>
+              ) : null}
+              {onEdit ? (
+                <td className="align-right">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => onEdit(po)}
+                  >
+                    梱包編集
+                  </button>
                 </td>
               ) : null}
             </tr>

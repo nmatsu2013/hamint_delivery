@@ -4,7 +4,7 @@ import { UnauthorizedError } from '../../domain/errors/domain.error.js';
 import type { Actor } from '../../domain/entities/actor.entity.js';
 import type { Env } from '../../config/env.js';
 import type { AppEnv } from '../app-env.js';
-import { authSecret, SIMPLE_USER_UUID } from '../auth.handler.js';
+import { authSecret } from '../auth.handler.js';
 
 export function createAuthMiddleware(env: Env): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
@@ -23,13 +23,14 @@ export function createAuthMiddleware(env: Env): MiddlewareHandler<AppEnv> {
         audience: 'hamint-app',
         algorithms: ['HS256'],
       });
-      if (result.payload.sub !== SIMPLE_USER_UUID || result.payload.userId !== env.LOGIN_USER_ID) {
+      if (!result.payload.sub || typeof result.payload.userId!=='string' || !['admin','office','sales'].includes(String(result.payload.role))) {
         throw new UnauthorizedError('認証トークンが無効です');
       }
       const actor: Actor = {
-        id: SIMPLE_USER_UUID,
-        userId: env.LOGIN_USER_ID,
-        name: env.LOGIN_USER_ID,
+        id: result.payload.sub,
+        userId: result.payload.userId,
+        name: typeof result.payload.name==='string'?result.payload.name:result.payload.userId,
+        role: result.payload.role as Actor['role'],
       };
       c.set('actor', actor);
       await next();

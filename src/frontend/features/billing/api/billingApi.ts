@@ -1,9 +1,21 @@
 import { api } from '../../../lib/apiClient';
 import type { Invoice, InvoiceSummary, ListResponse } from '../../../types/api';
 
-export function getInvoices(params: { status?: string; limit?: number; offset?: number } = {}) {
+export function getInvoices(
+  params: {
+    status?: string;
+    invoiceType?: 'per_order' | 'monthly';
+    billingMonth?: string;
+    unsent?: boolean;
+    limit?: number;
+    offset?: number;
+  } = {},
+) {
   const query = new URLSearchParams();
   if (params.status) query.set('status', params.status);
+  if (params.invoiceType) query.set('invoiceType', params.invoiceType);
+  if (params.billingMonth) query.set('billingMonth', params.billingMonth);
+  if (params.unsent !== undefined) query.set('unsent', String(params.unsent));
   if (params.limit) query.set('limit', String(params.limit));
   if (params.offset) query.set('offset', String(params.offset));
   const suffix = query.toString() ? `?${query.toString()}` : '';
@@ -20,6 +32,27 @@ export function createInvoice(payload: {
   dueDate?: string;
 }) {
   return api.post<Invoice>('/invoices', payload);
+}
+
+export function createMonthlyInvoice(payload: {
+  customerId: string;
+  billingMonth: string;
+  invoiceDate?: string;
+}) {
+  return api.post<Invoice>('/invoices/monthly', payload);
+}
+
+export function updateInvoiceSending(
+  id: string,
+  payload: {
+    sentDate?: string | null;
+    sendMethod?: string | null;
+    documentUrl?: string | null;
+    paymentNotifiedDate?: string | null;
+    dueDate?: string | null;
+  },
+) {
+  return api.patch<Invoice>(`/invoices/${id}/sending`, payload);
 }
 
 export function recordPayment(

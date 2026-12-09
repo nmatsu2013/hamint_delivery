@@ -6,14 +6,28 @@ const STATUS_BY_CODE: Record<string, ContentfulStatusCode> = {
   NOT_FOUND: 404,
   TABLE_NOT_FOUND: 404,
   VALIDATION_ERROR: 400,
-  BUSINESS_RULE_VIOLATION: 422,
+  BUSINESS_RULE_VIOLATION: 409,
+  FORBIDDEN: 403,
   UNAUTHORIZED: 401,
   INTERNAL_ERROR: 500,
+  // AI受注登録
+  FEATURE_DISABLED: 404,
+  AI_SESSION_NOT_FOUND: 404,
+  AI_SESSION_REVISION_CONFLICT: 409,
+  AI_REQUEST_IN_PROGRESS: 409,
+  AI_USER_LIMIT_EXCEEDED: 429,
+  AI_GLOBAL_LIMIT_EXCEEDED: 429,
+  AI_UPSTREAM_ERROR: 502,
+  AI_TIMEOUT: 504,
+  IDEMPOTENCY_KEY_REUSED: 409,
 };
 
 export function handleError(error: Error, c: Context): Response {
   if (error instanceof DomainError) {
     const status = STATUS_BY_CODE[error.code] ?? 400;
+    if (error.code === 'AI_REQUEST_IN_PROGRESS') {
+      c.header('Retry-After', '1');
+    }
     const body: Record<string, unknown> = {
       error: {
         code: error.code,

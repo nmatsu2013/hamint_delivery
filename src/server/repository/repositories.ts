@@ -11,6 +11,12 @@ import { PgPurchaseOrderRepository } from './pg-purchase-order.repository.js';
 import { PgSalesOrderRepository } from './pg-sales-order.repository.js';
 import { PgShipmentRepository } from './pg-shipment.repository.js';
 import { PgMasterTableRepository } from './pg-master-table.repository.js';
+import { PgOptionRepository } from './pg-option.repository.js';
+import { PgOrderManagementRepository } from './pg-order-management.repository.js';
+import { PgOrderStatusNoteRepository } from './pg-order-status-note.repository.js';
+import { PgQuotationRepository } from './pg-quotation.repository.js';
+import { PgPaymentImportRepository } from './pg-payment-import.repository.js';
+import { PgTodoTaskRepository } from './pg-todo-task.repository.js';
 
 export function createRepositories(db: Queryable): RepositoryContext {
   return {
@@ -25,5 +31,11 @@ export function createRepositories(db: Queryable): RepositoryContext {
     products: new PgProductRepository(db),
     auditLogs: new PgAuditLogRepository(db),
     masterTables: new PgMasterTableRepository(db),
+    options: new PgOptionRepository(db),
+    orderStatusNotes: new PgOrderStatusNoteRepository(db),
+    quotations: new PgQuotationRepository(db),
+    orderManagement: new PgOrderManagementRepository(db),
+    paymentImports: new PgPaymentImportRepository(db),
+    todoTasks: new PgTodoTaskRepository(db),
   };
 }

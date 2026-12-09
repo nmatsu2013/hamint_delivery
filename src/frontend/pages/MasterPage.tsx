@@ -4,19 +4,86 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '../components/elements/PageHeader';
 import { ErrorAlert, LoadingState } from '../components/elements/StateViews';
 import {
+  createMasterRow,
   getMasterRows,
   getMasterTables,
   updateMasterRow,
 } from '../features/masterTable/api/masterTableApi';
 import { MasterDataGrid } from '../features/masterTable/components/MasterDataGrid';
+import { MasterCreateModal } from '../features/masterTable/components/MasterCreateModal';
 import { MasterEditDrawer } from '../features/masterTable/components/MasterEditDrawer';
 import { MasterRecordDrawer } from '../features/masterTable/components/MasterRecordDrawer';
 import { MasterTableTabs } from '../features/masterTable/components/MasterTableTabs';
 import { MasterTableToolbar } from '../features/masterTable/components/MasterTableToolbar';
-import type { MasterTableRow, MasterTableSummary } from '../features/masterTable/types/masterTable';
+import type { MasterRowsParams, MasterTableRow, MasterTableRowsResponse, MasterTableSummary } from '../features/masterTable/types/masterTable';
 import '../styles/master.css';
 
 const PAGE_SIZES = [25, 50, 100];
+const CREATABLE_TABLES = new Set([
+  'customer_name_aliases',
+  'supplier_contacts',
+  'products',
+  'supplier_prices',
+  'import_fees',
+  'import_fee_types',
+  'import_application_types',
+  'customer_prices',
+  'option_values',
+  'deal_types',
+  'customs_brokers',
+]);
+
+const DEAL_TYPES_TABLE: MasterTableSummary = {
+  name: 'deal_types',
+  label: '取引区分',
+  category: 'master',
+  description: '受注画面の取引区分プルダウンで使用する選択肢',
+  hasActiveFlag: true,
+  defaultSort: 'sort_order',
+  defaultOrder: 'asc',
+};
+const DEAL_TYPE_FIXED_VALUES = { list_key: 'deal_type' } as const;
+
+async function getDealTypeRows(params: MasterRowsParams): Promise<MasterTableRowsResponse> {
+  const first = await getMasterRows('option_values', {
+    isActive: params.isActive,
+    sort: params.sort,
+    order: params.order,
+    limit: 100,
+    offset: 0,
+  });
+  const pages = [first];
+  for (let nextOffset = 100; nextOffset < first.total; nextOffset += 100) {
+    pages.push(await getMasterRows('option_values', {
+      isActive: params.isActive,
+      sort: params.sort,
+      order: params.order,
+      limit: 100,
+      offset: nextOffset,
+    }));
+  }
+  const keyword = params.q?.trim().toLocaleLowerCase('ja') ?? '';
+  const items = pages
+    .flatMap((page) => page.items)
+    .filter((item) => item.values.list_key === 'deal_type')
+    .filter((item) => !keyword || Object.values(item.values).some((value) =>
+      String(value ?? '').toLocaleLowerCase('ja').includes(keyword)));
+  return {
+    ...first,
+    table: {
+      name: DEAL_TYPES_TABLE.name,
+      label: DEAL_TYPES_TABLE.label,
+      description: DEAL_TYPES_TABLE.description,
+    },
+    columns: first.columns.map((column) => column.name === 'list_key'
+      ? { ...column, visible: false, editable: false }
+      : column),
+    items: items.slice(params.offset, params.offset + params.limit),
+    total: items.length,
+    limit: params.limit,
+    offset: params.offset,
+  };
+}
 
 export function MasterPage() {
   const queryClient = useQueryClient();
@@ -26,7 +93,18 @@ export function MasterPage() {
     queryFn: getMasterTables,
   });
   const tables = useMemo(
-    () => (definitionsQuery.data?.items ?? []).filter((table) => table.category === 'master'),
+    () => {
+      const masterTables = (definitionsQuery.data?.items ?? []).filter(
+        (table) => table.category === 'master' && table.name !== 'customers',
+      );
+      const optionIndex = masterTables.findIndex((table) => table.name === 'option_values');
+      if (optionIndex < 0) return masterTables;
+      return [
+        ...masterTables.slice(0, optionIndex + 1),
+        DEAL_TYPES_TABLE,
+        ...masterTables.slice(optionIndex + 1),
+      ];
+    },
     [definitionsQuery.data],
   );
 
@@ -34,7 +112,7 @@ export function MasterPage() {
   const selected = useMemo<MasterTableSummary | null>(() => {
     return (
       tables.find((table) => table.name === tableParam) ??
-      tables.find((table) => table.name === 'customers') ??
+      tables.find((table) => table.name === 'customer_name_aliases') ??
       tables[0] ??
       null
     );
@@ -79,7 +157,7 @@ export function MasterPage() {
     }
     if (!tables.some((table) => table.name === tableParam)) {
       const next = new URLSearchParams(searchParams);
-      next.set('table', 'customers');
+      next.set('table', 'customer_name_aliases');
       next.set('page', '1');
       setSearchParams(next, { replace: true });
     }
@@ -109,15 +187,19 @@ export function MasterPage() {
       pageSize,
       offset,
     ],
-    queryFn: () =>
-      getMasterRows(selected?.name as string, {
+    queryFn: () => {
+      const params: MasterRowsParams = {
         q: q || undefined,
         isActive,
         sort,
         order,
         limit: pageSize,
         offset,
-      }),
+      };
+      return selected?.name === 'deal_types'
+        ? getDealTypeRows(params)
+        : getMasterRows(selected?.name as string, params);
+    },
     enabled: Boolean(selected),
     placeholderData: (previousData) =>
       previousData && previousData.table.name === selected?.name ? previousData : undefined,
@@ -133,6 +215,7 @@ export function MasterPage() {
   const [selectedRow, setSelectedRow] = useState<MasterTableRow | null>(null);
   const [editingRow, setEditingRow] = useState<MasterTableRow | null>(null);
   const [savedMessage, setSavedMessage] = useState('');
+  const [showCreate, setShowCreate] = useState(false);
   const closeDrawer = useCallback(() => setSelectedRow(null), []);
   const closeEditor = useCallback(() => setEditingRow(null), []);
 
@@ -141,7 +224,7 @@ export function MasterPage() {
       if (!selected || !editingRow) {
         throw new Error('編集対象が選択されていません');
       }
-      return updateMasterRow(selected.name, editingRow.id, values);
+      return updateMasterRow(selected.name === 'deal_types' ? 'option_values' : selected.name, editingRow.id, values);
     },
     onSuccess: async () => {
       closeEditor();
@@ -150,10 +233,28 @@ export function MasterPage() {
       window.setTimeout(() => setSavedMessage(''), 3000);
     },
   });
+  const createMutation = useMutation({
+    mutationFn: (values: Record<string, unknown>) => {
+      if (!selected || !CREATABLE_TABLES.has(selected.name)) {
+        throw new Error('新規追加できるマスタが選択されていません');
+      }
+      return createMasterRow(
+        selected.name === 'deal_types' ? 'option_values' : selected.name,
+        selected.name === 'deal_types' ? { ...values, list_key: 'deal_type' } : values,
+      );
+    },
+    onSuccess: async () => {
+      setShowCreate(false);
+      setSavedMessage('追加しました');
+      await queryClient.invalidateQueries({ queryKey: ['master-rows', selected?.name] });
+      window.setTimeout(() => setSavedMessage(''), 3000);
+    },
+  });
 
   const changeTable = (tableName: string) => {
     closeDrawer();
     closeEditor();
+    setShowCreate(false);
     setSearchInput('');
     updateParams({ table: tableName, q: null, isActive: null, sort: null, order: null });
   };
@@ -235,6 +336,15 @@ export function MasterPage() {
               <p>{selected.description}</p>
             </div>
             <div className="master-info-meta">
+              {CREATABLE_TABLES.has(selected.name) ? (
+                <button
+                  type="button"
+                  className="master-save-button"
+                  onClick={() => { createMutation.reset(); setShowCreate(true); }}
+                >
+                  ＋ 新規追加
+                </button>
+              ) : null}
               <span>
                 {data
                   ? q || isActive !== undefined
@@ -319,6 +429,16 @@ export function MasterPage() {
         error={updateMutation.error instanceof Error ? updateMutation.error.message : null}
         onClose={closeEditor}
         onSave={(values) => updateMutation.mutate(values)}
+      />
+      <MasterCreateModal
+        open={showCreate}
+        table={selected}
+        columns={data?.columns ?? []}
+        saving={createMutation.isPending}
+        error={createMutation.error}
+        fixedValues={selected?.name === 'deal_types' ? DEAL_TYPE_FIXED_VALUES : undefined}
+        onClose={() => setShowCreate(false)}
+        onSave={(values) => createMutation.mutate(values)}
       />
       {savedMessage ? (
         <div className="master-save-toast" role="status">

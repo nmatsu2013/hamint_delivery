@@ -9,6 +9,7 @@ import {
   findMasterTableDefinition,
   listMasterTableSummaries,
 } from '../domain/entities/master-table.definitions.js';
+import { OPTION_LIST_KEYS, type OptionListKey } from '../domain/entities/option.entity.js';
 import type {
   MasterTableRowsResult,
   MasterTableSummary,
@@ -16,6 +17,7 @@ import type {
 } from '../domain/entities/master-table.entity.js';
 import type { MasterTableRowsPage } from '../domain/repositories/master-table.repository.interface.js';
 import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
+import { normalizeName } from '../domain/entities/name-normalizer.js';
 
 export interface MasterRowsQueryInput {
   q?: string;
@@ -135,6 +137,16 @@ export class MasterTableService {
       normalized[name] = normalizeUpdateValue(column, value);
     }
 
+    if (tableName === 'option_values' && normalized.list_key !== undefined) {
+      const listKey = String(normalized.list_key);
+      if (!OPTION_LIST_KEYS.includes(listKey as OptionListKey)) {
+        throw new ValidationError(`選択肢の種類（list_key）が不正です: ${listKey}`);
+      }
+    }
+    if (tableName === 'customer_name_aliases' && normalized.alias !== undefined) {
+      normalized.alias_normalized = normalizeName(String(normalized.alias));
+    }
+
     try {
       const item = await this.uow.run(
         (repos) => repos.masterTables.updateRow(definition, id, normalized),
@@ -155,11 +167,48 @@ export class MasterTableService {
       if (code === '23503') {
         throw new ValidationError('指定した参照先のデータが存在しません');
       }
+      if (code === '23514' && tableName === 'option_values') {
+        throw new ValidationError('値が空、または「-」です');
+      }
       if (code === '23502' || code === '23514' || code === '22007' || code === '22P02') {
         throw new ValidationError('入力値がデータベースの制約を満たしていません');
       }
       console.error(`[master-table] update failed: ${definition.name}`, error);
       throw new InternalError('マスタの更新に失敗しました');
+    }
+  }
+
+  async createRow(tableName:string,values:Record<string,unknown>,actor:Actor):Promise<MasterTableUpdateResult> {
+    const definition=findMasterTableDefinition(tableName);
+    if(!definition||definition.category!=='master') throw new TableNotFoundError(tableName);
+    const normalized:Record<string,unknown>={};
+    for(const column of definition.columns){
+      if(!column.editable) continue;
+      const value=values[column.name];
+      if(value===undefined){if(column.required) throw new ValidationError(`${column.label}は必須です`);continue;}
+      normalized[column.name]=normalizeUpdateValue(column,value);
+    }
+    if(!Object.keys(normalized).length) throw new ValidationError('登録内容を指定してください');
+    if (tableName === 'option_values') {
+      const listKey = String(normalized.list_key ?? '');
+      if (!OPTION_LIST_KEYS.includes(listKey as OptionListKey)) {
+        throw new ValidationError(`選択肢の種類（list_key）が不正です: ${listKey}`);
+      }
+    }
+    if (tableName === 'customer_name_aliases') {
+      normalized.alias_normalized = normalizeName(String(normalized.alias));
+    }
+    try {
+      const item=await this.uow.run((repos)=>repos.masterTables.createRow(definition,normalized),actor);
+      return {item};
+    } catch(error) {
+      const code=pgErrorCode(error);
+      if(code==='23505'||code==='23P01') throw new ValidationError('同じコード・名称、または重複する適用期間のデータが既に存在します');
+      if(code==='23503') throw new ValidationError('指定した参照先のデータが存在しません');
+      if(code==='23502'||code==='23514'||code==='22007'||code==='22P02') throw new ValidationError('入力値がデータベースの制約を満たしていません');
+      if(error instanceof ValidationError) throw error;
+      console.error(`[master-table] create failed: ${definition.name}`, error);
+      throw new InternalError('マスタの登録に失敗しました');
     }
   }
 }

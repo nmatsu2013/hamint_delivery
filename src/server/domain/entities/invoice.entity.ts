@@ -1,4 +1,17 @@
-import type { InvoiceStatus } from './status.js';
+import type { InvoiceStatus, InvoiceType, PaymentStatus } from './status.js';
+
+export interface InvoicePaymentStatusHistoryEntity {
+  id: string;
+  invoiceId: string;
+  fromStatus: PaymentStatus;
+  toStatus: PaymentStatus;
+  changedOn: string;
+  isCorrection: boolean;
+  note: string | null;
+  paymentImportRowId: string | null;
+  createdAt: string;
+  createdBy: string | null;
+}
 
 export interface InvoiceLineEntity {
   id: string;
@@ -29,10 +42,20 @@ export interface InvoiceEntity {
   customerId: string;
   customerName?: string;
   invoiceDate: string;
-  dueDate: string;
+  dueDate: string | null;
+  invoiceType: InvoiceType;
+  billingMonth: string | null;
+  closingDate: string | null;
+  sentDate: string | null;
+  sendMethod: string | null;
+  paymentNotifiedDate: string | null;
+  documentUrl: string | null;
+  paymentAlertDate: string | null;
   amount: number;
   currency: string;
   status: InvoiceStatus;
+  paymentStatus: PaymentStatus;
+  paymentStatusLabel: string;
   isActive: boolean;
   lines: InvoiceLineEntity[];
   payments: PaymentEntity[];
@@ -48,10 +71,19 @@ export interface InvoiceSummaryEntity {
   invoiceNo: string;
   customerName: string;
   invoiceDate: string;
-  dueDate: string;
+  dueDate: string | null;
+  invoiceType: InvoiceType;
+  billingMonth: string | null;
+  sentDate: string | null;
+  sendMethod: string | null;
+  paymentNotifiedDate: string | null;
+  paymentAlertDate: string | null;
+  documentUrl: string | null;
   amount: number;
   currency: string;
   status: InvoiceStatus;
+  paymentStatus: PaymentStatus;
+  paymentStatusLabel: string;
   paidAmount: number;
   unpaidAmount: number;
   orderNos: string[];
@@ -61,6 +93,20 @@ export interface CreateInvoiceInput {
   salesOrderId: string;
   invoiceDate?: string;
   dueDate?: string;
+}
+
+export interface CreateMonthlyInvoiceInput {
+  customerId: string;
+  billingMonth: string;
+  invoiceDate?: string;
+}
+
+export interface UpdateInvoiceSendingInput {
+  sentDate?: string | null;
+  sendMethod?: string | null;
+  documentUrl?: string | null;
+  paymentNotifiedDate?: string | null;
+  dueDate?: string | null;
 }
 
 export interface RecordPaymentInput {
@@ -74,4 +120,12 @@ export interface RecordPaymentInput {
 export interface RecordPaymentResult {
   invoice: InvoiceEntity;
   completedSalesOrderIds: string[];
+}
+
+export interface UpdatePaymentStatusInput {
+  toStatus: PaymentStatus;
+  changedOn?: string;
+  note?: string;
+  correction?: boolean;
+  paymentImportRowId?: string;
 }

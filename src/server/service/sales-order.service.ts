@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   BusinessRuleViolationError,
+  IdempotencyKeyReusedError,
   ValidationError,
 } from '../domain/errors/domain.error.js';
 import type { Actor } from '../domain/entities/actor.entity.js';
@@ -8,19 +9,44 @@ import type {
   CreateSalesOrderInput,
   SalesOrderEntity,
   SalesOrderLineEntity,
+  UpdateSalesOrderManagementInput,
 } from '../domain/entities/sales-order.entity.js';
+import type {
+  CreateOrderStatusNoteInput,
+  OrderStatusNoteEntity,
+} from '../domain/entities/order-status-note.entity.js';
 import { calculateTotalAmount } from '../domain/entities/sales-order.entity.js';
 import { SALES_ORDER_LINE_STATUS } from '../domain/entities/status.js';
 import { normalizeSalesOrderStatus } from '../domain/entities/status-mapper.js';
-import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
+import type {
+  IUnitOfWork,
+  RepositoryContext,
+} from '../domain/repositories/unit-of-work.interface.js';
 import type { PurchaseOrderEntity } from '../domain/entities/purchase-order.entity.js';
 import type { ImportApplicationEntity } from '../domain/entities/import-application.entity.js';
 import type { ShipmentEntity } from '../domain/entities/shipment.entity.js';
 import type { InvoiceEntity } from '../domain/entities/invoice.entity.js';
 import { isValidDateString, todayAsUtcDate, todayInTokyo } from '../config/date.js';
 import { clampPageSize, parseOffset } from '../config/constants.js';
-import { ensureFound, ensurePositiveInteger } from './service-support.js';
+import {
+  ensureFound,
+  ensureNonNegativeInteger,
+  ensurePositiveInteger,
+  normalizeOptionValue,
+  normalizeText,
+} from './service-support.js';
 import { PriceService } from './price.service.js';
+import { hashIdempotencyPayload, isUniqueViolation } from './idempotency.js';
+import type {
+  SalesOrderIdempotencyInput,
+  SalesOrderIdempotencyRecord,
+} from '../domain/repositories/sales-order.repository.interface.js';
+
+export interface CreateSalesOrderResult {
+  order: SalesOrderEntity;
+  /** falseのときは同じIdempotency-Keyで作成済みの受注を返している */
+  created: boolean;
+}
 
 export interface SalesOrderListQuery {
   customer?: string;
@@ -47,6 +73,8 @@ export interface ProgressStep {
   label: string;
   completed: boolean;
   completedAt: string | null;
+  /** 直送のときの入庫・検品など、この受注では通らないステップ */
+  skipped?: boolean;
 }
 
 export interface SalesOrderFullDetail {
@@ -55,6 +83,7 @@ export interface SalesOrderFullDetail {
   importApplications: ImportApplicationEntity[];
   shipments: ShipmentEntity[];
   invoices: InvoiceEntity[];
+  notes: OrderStatusNoteEntity[];
   progress: ProgressStep[];
 }
 
@@ -115,162 +144,321 @@ export class SalesOrderService {
     const shipments = await repos.shipments.findBySalesOrderId(order.id);
     const invoices = await repos.invoices.findBySalesOrderId(order.id);
 
-    const international = shipments.filter((shipment) => shipment.direction === 'international');
-    const domestic = shipments.filter((shipment) => shipment.direction === 'domestic');
-    const allPoLines = purchaseOrders.flatMap((po) => po.lines);
-    const progress: ProgressStep[] = [
-      {
-        key: 'order',
-        label: '受注登録済',
-        completed: true,
-        completedAt: order.orderDate,
-      },
-      {
-        key: 'purchase',
-        label: '発注確定済',
-        completed: purchaseOrders.some((po) => po.status !== '下書き'),
-        completedAt: purchaseOrders.find((po) => po.status !== '下書き')?.orderedDate ?? null,
-      },
-      {
-        key: 'import',
-        label: '輸入申請承認',
-        completed: importApplications.some((application) => application.status === '承認'),
-        completedAt:
-          importApplications.find((application) => application.status === '承認')?.confirmedDate ??
-          null,
-      },
-      {
-        key: 'transport',
-        label: '輸送・通関許可',
-        completed:
-          international.some((shipment) => shipment.deliveredDate !== null) ||
-          importApplications.some((application) => application.importPermitDate !== null),
-        completedAt:
-          international.find((shipment) => shipment.deliveredDate !== null)?.deliveredDate ??
-          importApplications.find((application) => application.importPermitDate !== null)
-            ?.importPermitDate ??
-          null,
-      },
-      {
-        key: 'warehouse',
-        label: '入庫・検品済',
-        completed: allPoLines.length > 0 && allPoLines.every((line) => line.receivedDate !== null),
-        completedAt:
-          allPoLines.length > 0 && allPoLines.every((line) => line.receivedDate !== null)
-            ? (allPoLines[0]?.receivedDate ?? null)
-            : null,
-      },
-      {
-        key: 'shipped',
-        label: '国内出荷済',
-        completed: domestic.some((shipment) => shipment.shippedDate !== null),
-        completedAt: domestic.find((shipment) => shipment.shippedDate !== null)?.shippedDate ?? null,
-      },
-      {
-        key: 'delivered',
-        label: '納品完了',
-        completed: domestic.some((shipment) => shipment.deliveredDate !== null),
-        completedAt:
-          domestic.find((shipment) => shipment.deliveredDate !== null)?.deliveredDate ?? null,
-      },
-      {
-        key: 'paid',
-        label: '入金消込完了',
-        completed: invoices.some((invoice) => invoice.status === '入金済'),
-        completedAt: null,
-      },
+    const notes = await repos.orderStatusNotes.listBySalesOrderId(order.id);
+
+    const customer=ensureFound(await repos.customers.findById(order.customerId),'顧客',order.customerId);
+    const monthly=customer.billingCycle==='monthly';
+    const hasInvoice=invoices.length>0;
+    const invoicePaymentReached=invoices.length>0&&invoices.every((invoice)=>
+      ['hold_info_required','hold_normal','paid'].includes(invoice.paymentStatus)
+      || invoice.status==='入金済'
+      || (invoice.payments.length>0&&invoice.unpaidAmount<=0));
+    // 一覧・基本情報で集計済みの請求状態も参照し、旧データや月締め請求でも
+    // 「入金済み」なのに進捗だけ未完了になる不整合を防ぐ。
+    const paymentReached=order.paymentStatus==='入金保留'
+      || order.paymentStatus==='入金済み'
+      || invoicePaymentReached;
+    const onHold=invoices.some((invoice)=>invoice.paymentStatus.startsWith('hold_'));
+    const procedureDone=importApplications.length>0&&importApplications.every((application)=>
+      application.mhlwStatus==='確認済（許可証受領）'&&application.customsStatus==='通関済');
+    const delivered=shipments.find((shipment)=>shipment.deliveredDate!==null);
+    const progress:ProgressStep[]=[
+      {key:'order',label:'受注',completed:true,completedAt:order.orderDate},
+      {key:'billing',label:'請求',completed:(monthly&&!hasInvoice)||order.paymentStatus!=='未請求'||invoices.some((invoice)=>invoice.sentDate!==null),completedAt:invoices.find((invoice)=>invoice.sentDate)?.sentDate??null,skipped:monthly&&!hasInvoice},
+      {key:'payment',label:onHold?'入金（保留）':'入金',completed:(monthly&&!hasInvoice)||paymentReached,completedAt:invoices.find((invoice)=>invoice.paymentNotifiedDate)?.paymentNotifiedDate??invoices.flatMap((invoice)=>invoice.payments).sort((a,b)=>b.paidDate.localeCompare(a.paidDate))[0]?.paidDate??null,skipped:monthly&&!hasInvoice},
+      {key:'purchase',label:'発注',completed:purchaseOrders.some((po)=>po.status!=='下書き'),completedAt:purchaseOrders.find((po)=>po.status!=='下書き')?.orderedDate??null},
+      {key:'import',label:'輸入確認・通関',completed:procedureDone,completedAt:importApplications.find((application)=>application.importPermitDate)?.importPermitDate??null},
+      {key:'delivery',label:'配達',completed:Boolean(delivered),completedAt:delivered?.deliveredDate??null},
     ];
 
-    return { order, purchaseOrders, importApplications, shipments, invoices, progress };
+    return { order, purchaseOrders, importApplications, shipments, invoices, notes, progress };
   }
 
-  /** UC-02: 受注登録 */
-  async createOrder(input: CreateSalesOrderInput, actor: Actor): Promise<SalesOrderEntity> {
+  /**
+   * UC-02: 受注登録。
+   * Idempotency-Keyが指定された場合、同じactor/キー/内容の再送では既存受注を返す。
+   */
+  async createOrder(
+    input: CreateSalesOrderInput,
+    actor: Actor,
+    idempotencyKey?: string,
+  ): Promise<CreateSalesOrderResult> {
+    if (!idempotencyKey) {
+      const order = await this.uow.run((repos) => this.createOrderWith(repos, input), actor);
+      return { order, created: true };
+    }
+
+    const requestHash = hashIdempotencyPayload(input);
+    const existing = await this.uow.repos.salesOrders.findByIdempotency(actor.id, idempotencyKey);
+    if (existing) {
+      return { order: await this.loadIdempotentOrder(existing, requestHash), created: false };
+    }
+
+    try {
+      const order = await this.uow.run(
+        (repos) =>
+          this.createOrderWith(repos, input, {
+            actorId: actor.id,
+            key: idempotencyKey,
+            requestHash,
+          }),
+        actor,
+      );
+      return { order, created: true };
+    } catch (error) {
+      // 同時送信でunique制約に衝突した場合は、同じactor/キーの受注を再取得する。
+      if (isUniqueViolation(error)) {
+        const raced = await this.uow.repos.salesOrders.findByIdempotency(actor.id, idempotencyKey);
+        if (raced) {
+          return { order: await this.loadIdempotentOrder(raced, requestHash), created: false };
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async loadIdempotentOrder(
+    record: SalesOrderIdempotencyRecord,
+    requestHash: string,
+  ): Promise<SalesOrderEntity> {
+    if (record.requestHash !== requestHash) {
+      throw new IdempotencyKeyReusedError();
+    }
+    return ensureFound(await this.uow.repos.salesOrders.findById(record.orderId), '受注', record.orderId);
+  }
+
+  /**
+   * 受注作成の本体。トランザクション（uow.run）の中から呼ぶ。
+   * 見積からの変換など、他のサービスから同じトランザクションで受注を作るときにも使う。
+   */
+  async createOrderWith(
+    repos: RepositoryContext,
+    input: CreateSalesOrderInput,
+    idempotency?: SalesOrderIdempotencyInput,
+  ): Promise<SalesOrderEntity> {
+    if (!input.orderChannel) {
+      throw new ValidationError('受注方法を選んでください');
+    }
     if (input.lines.length === 0) {
       throw new ValidationError('明細を1件以上入力してください');
     }
     for (const line of input.lines) {
       ensurePositiveInteger(line.quantity, '数量');
+      if (line.pieceQty !== undefined && line.pieceQty !== null) {
+        ensureNonNegativeInteger(line.pieceQty, '本数');
+      }
     }
     if (input.requestedDate && !isValidDateString(input.requestedDate)) {
       throw new ValidationError('希望納期の形式が不正です', { requestedDate: input.requestedDate });
     }
 
-    return this.uow.run(async (repos) => {
-      const customer = ensureFound(
-        await repos.customers.findById(input.customerId),
-        '顧客',
-        input.customerId,
-      );
-      const shipTo = ensureFound(
-        await repos.customers.findAddress(input.shipToId),
-        '配送先',
-        input.shipToId,
-      );
-      if (shipTo.customerId !== input.customerId) {
-        throw new ValidationError('配送先が指定した顧客に属していません');
-      }
+    const customer = ensureFound(
+      await repos.customers.findById(input.customerId),
+      '顧客',
+      input.customerId,
+    );
+    const shipTo = ensureFound(
+      await repos.customers.findAddress(input.shipToId),
+      '配送先',
+      input.shipToId,
+    );
+    if (shipTo.customerId !== input.customerId) {
+      throw new ValidationError('配送先が指定した顧客に属していません');
+    }
 
-      const today = todayInTokyo();
-      const orderId = randomUUID();
-      const lines: SalesOrderLineEntity[] = [];
-      for (const inputLine of input.lines) {
-        const product = await repos.products.findById(inputLine.productId);
-        if (!product) {
-          throw new ValidationError('有効な製品を指定してください', {
-            productId: inputLine.productId,
-          });
-        }
-        if (!product.isActive) {
-          throw new ValidationError('無効な製品は受注できません', {
-            productId: inputLine.productId,
-          });
-        }
-        const unitPrice = await this.priceService.resolveWith(
-          repos,
-          input.customerId,
-          inputLine.productId,
-          today,
-        );
-        lines.push({
-          id: randomUUID(),
-          salesOrderId: orderId,
-          productId: product.id,
-          productCode: product.productCode,
-          productName: product.productName,
-          modelNo: product.modelNo,
-          specNote: product.specNote,
-          supplierId: product.supplierId,
-          quantity: inputLine.quantity,
-          unitPrice,
-          currency: 'JPY',
-          lineStatus: SALES_ORDER_LINE_STATUS.RECEIVED,
-          shippedQuantity: 0,
-          isActive: true,
+    const salesRep = await normalizeOptionValue(repos, 'sales_rep', input.salesRep, '営業担当');
+    const orderChannel = await normalizeOptionValue(
+      repos,
+      'order_channel',
+      input.orderChannel,
+      '受注方法',
+    );
+    const dealType = await normalizeOptionValue(repos, 'deal_type', input.dealType, '取引区分');
+
+    const today = todayInTokyo();
+    const orderId = randomUUID();
+    const lines: SalesOrderLineEntity[] = [];
+    for (const inputLine of input.lines) {
+      const product = await repos.products.findById(inputLine.productId);
+      if (!product) {
+        throw new ValidationError('有効な製品を指定してください', {
+          productId: inputLine.productId,
         });
       }
-
-      const order: SalesOrderEntity = {
-        id: orderId,
-        orderNo: await repos.salesOrders.generateOrderNo(todayAsUtcDate()),
-        orderDate: today,
-        customerId: customer.id,
-        customerName: customer.clinicName,
-        shipToId: shipTo.id,
-        shipToName: shipTo.shipToName,
-        requestedDate: input.requestedDate ?? null,
-        status: '受付',
-        totalAmount: calculateTotalAmount(lines),
+      if (!product.isActive) {
+        throw new ValidationError('無効な製品は受注できません', {
+          productId: inputLine.productId,
+        });
+      }
+      const resolvedPrice = await this.priceService.resolveDetailedWith(
+        repos,
+        input.customerId,
+        inputLine.productId,
+        today,
+      );
+      const orderUnit = await normalizeOptionValue(
+        repos,
+        'order_unit',
+        inputLine.orderUnit,
+        '単位',
+      );
+      const pieceQty =
+        inputLine.pieceQty !== undefined && inputLine.pieceQty !== null
+          ? inputLine.pieceQty
+          : inputLine.quantity * (product.packQty ?? 1);
+      lines.push({
+        id: randomUUID(),
+        salesOrderId: orderId,
+        productId: product.id,
+        productCode: product.productCode,
+        productName: product.productName,
+        modelNo: product.modelNo,
+        specNote: product.specNote,
+        supplierId: product.supplierId,
+        quantity: inputLine.quantity,
+        unitPrice: resolvedPrice.unitPrice,
+        listUnitPrice: resolvedPrice.listUnitPrice,
+        discountRate: resolvedPrice.discountRate,
+        priceSource: resolvedPrice.source,
         currency: 'JPY',
-        note: input.note ?? null,
+        lineStatus: SALES_ORDER_LINE_STATUS.RECEIVED,
+        shippedQuantity: 0,
+        orderUnit: orderUnit ?? null,
+        pieceQty,
+        productNote: normalizeText(inputLine.productNote) ?? null,
+        stockCheckStatus: null,
         isActive: true,
-        lines,
-        paymentStatus: '未請求',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const order: SalesOrderEntity = {
+      id: orderId,
+      orderNo: await repos.salesOrders.generateOrderNo(todayAsUtcDate()),
+      orderDate: today,
+      customerId: customer.id,
+      customerName: customer.clinicName,
+      shipToId: shipTo.id,
+      shipToName: shipTo.shipToName,
+      requestedDate: input.requestedDate ?? null,
+      status: '受付',
+      totalAmount: calculateTotalAmount(lines),
+      currency: 'JPY',
+      note: input.note ?? null,
+      salesRep: salesRep ?? null,
+      orderChannel: orderChannel ?? null,
+      dealType: dealType ?? null,
+      billingNote: normalizeText(input.billingNote) ?? null,
+      isActive: true,
+      lines,
+      paymentStatus: '未請求',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await repos.salesOrders.save(order, idempotency);
+    return order;
+  }
+
+  /** 受注の運用列（営業担当・受注方法・取引区分・請求の備考・明細の単位など）の更新 */
+  async updateManagement(
+    id: string,
+    input: UpdateSalesOrderManagementInput,
+    actor: Actor,
+  ): Promise<SalesOrderEntity> {
+    for (const line of input.lines ?? []) {
+      if (line.pieceQty !== undefined && line.pieceQty !== null) {
+        ensureNonNegativeInteger(line.pieceQty, '本数');
+      }
+    }
+    return this.uow.run(async (repos) => {
+      const order = ensureFound(await repos.salesOrders.findById(id), '受注', id);
+      if (order.status === '取消') {
+        throw new BusinessRuleViolationError('取消済みの受注は更新できません');
+      }
+      const lineIds = new Set(order.lines.map((line) => line.id));
+      for (const line of input.lines ?? []) {
+        if (!lineIds.has(line.id)) {
+          throw new ValidationError(`受注明細 ${line.id} はこの受注に属していません`, {
+            salesOrderLineId: line.id,
+          });
+        }
+      }
+
+      const normalized: UpdateSalesOrderManagementInput = {
+        salesRep: await normalizeOptionValue(repos, 'sales_rep', input.salesRep, '営業担当'),
+        orderChannel: await normalizeOptionValue(
+          repos,
+          'order_channel',
+          input.orderChannel,
+          '受注方法',
+        ),
+        dealType: await normalizeOptionValue(repos, 'deal_type', input.dealType, '取引区分'),
+        billingNote: normalizeText(input.billingNote),
+        lines: [],
       };
-      await repos.salesOrders.save(order);
-      return order;
+      for (const line of input.lines ?? []) {
+        normalized.lines!.push({
+          id: line.id,
+          orderUnit: await normalizeOptionValue(repos, 'order_unit', line.orderUnit, '単位'),
+          pieceQty: line.pieceQty,
+          productNote: normalizeText(line.productNote),
+          stockCheckStatus: await normalizeOptionValue(
+            repos,
+            'progress',
+            line.stockCheckStatus,
+            '在庫確認',
+          ),
+        });
+      }
+      await repos.salesOrders.updateManagement(id, normalized, actor.id);
+      return ensureFound(await repos.salesOrders.findById(id), '受注', id);
+    }, actor);
+  }
+
+  /** 経過メモ（日付の昇順） */
+  async listNotes(salesOrderId: string): Promise<{ items: OrderStatusNoteEntity[] }> {
+    ensureFound(await this.uow.repos.salesOrders.findById(salesOrderId), '受注', salesOrderId);
+    return { items: await this.uow.repos.orderStatusNotes.listBySalesOrderId(salesOrderId) };
+  }
+
+  /** 経過メモの追加。notedOn 省略時は今日（Asia/Tokyo）。 */
+  async addNote(
+    salesOrderId: string,
+    input: CreateOrderStatusNoteInput,
+    actor: Actor,
+  ): Promise<OrderStatusNoteEntity> {
+    const content = input.content.trim();
+    if (!content) {
+      throw new ValidationError('内容を入力してください');
+    }
+    if (content.length > 2000) {
+      throw new ValidationError('内容は2000文字以内で入力してください');
+    }
+    if (input.notedOn && !isValidDateString(input.notedOn)) {
+      throw new ValidationError('日付の形式が不正です', { notedOn: input.notedOn });
+    }
+    return this.uow.run(async (repos) => {
+      ensureFound(await repos.salesOrders.findById(salesOrderId), '受注', salesOrderId);
+      return repos.orderStatusNotes.create(
+        {
+          id: randomUUID(),
+          salesOrderId,
+          notedOn: input.notedOn ?? todayInTokyo(),
+          content,
+          tag: await normalizeOptionValue(repos,'note_tag',input.tag,'タグ'),
+        },
+        actor.id,
+      );
+    }, actor);
+  }
+
+  /** 経過メモの削除（論理削除） */
+  async deleteNote(salesOrderId: string, noteId: string, actor: Actor): Promise<void> {
+    await this.uow.run(async (repos) => {
+      const note = ensureFound(await repos.orderStatusNotes.findById(noteId), '経過メモ', noteId);
+      if (note.salesOrderId !== salesOrderId) {
+        throw new ValidationError('経過メモがこの受注に属していません', { noteId });
+      }
+      await repos.orderStatusNotes.deactivate(noteId, actor.id);
     }, actor);
   }
 

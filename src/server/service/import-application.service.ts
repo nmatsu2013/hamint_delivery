@@ -9,7 +9,7 @@ import type {
   ImportApplicationEntity,
   UpdateImportApplicationStatusInput,
 } from '../domain/entities/import-application.entity.js';
-import { IMPORT_APPLICATION_STATUS } from '../domain/entities/status.js';
+import { CUSTOMS_STATUS_CODE, IMPORT_APPLICATION_STATUS, MHLW_STATUS_CODE } from '../domain/entities/status.js';
 import { normalizeImportApplicationStatus } from '../domain/entities/status-mapper.js';
 import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
 import { clampPageSize, parseOffset } from '../config/constants.js';
@@ -43,6 +43,9 @@ export class ImportApplicationService {
   ): Promise<ImportApplicationEntity> {
     if (input.appliedDate && !isValidDateString(input.appliedDate)) {
       throw new ValidationError('申請日の形式が不正です');
+    }
+    if (input.carrierSubmittedDate && !isValidDateString(input.carrierSubmittedDate)) {
+      throw new ValidationError('輸送業者へ薬監提出日の形式が不正です');
     }
     return this.uow.run(async (repos) => {
       ensureFound(
@@ -89,6 +92,14 @@ export class ImportApplicationService {
         customsBroker: input.customsBroker ?? null,
         importPermitDate: null,
         declarationNo: null,
+        mhlwApplicationNo: input.mhlwApplicationNo ?? null,
+        carrierSubmittedDate: input.carrierSubmittedDate ?? null,
+        awbNo: input.awbNo?.trim() || null,
+        mhlwStatus: input.appliedDate ? '申請済' : '申請準備中',
+        permitReturnedDate: null,
+        mhlwNote: null,
+        customsStatus: '未着手',
+        customsNote: null,
         taxableValue: null,
         dutyTotal: null,
         importConsumptionTax: null,
@@ -114,23 +125,66 @@ export class ImportApplicationService {
     input: UpdateImportApplicationStatusInput,
     actor: Actor,
   ): Promise<ImportApplicationEntity> {
-    const status = normalizeImportApplicationStatus(input.status);
+    const legacyStatus = input.status ? normalizeImportApplicationStatus(input.status) : undefined;
     if (input.confirmedDate && !isValidDateString(input.confirmedDate)) {
       throw new ValidationError('確認完了日の形式が不正です');
     }
     if (input.importPermitDate && !isValidDateString(input.importPermitDate)) {
       throw new ValidationError('輸入許可日の形式が不正です');
     }
+    if (input.carrierSubmittedDate && !isValidDateString(input.carrierSubmittedDate)) {
+      throw new ValidationError('輸送業者へ薬監提出日の形式が不正です');
+    }
     return this.uow.run(async (repos) => {
-      ensureFound(await repos.importApplications.findById(id), '輸入申請', id);
+      const current = ensureFound(await repos.importApplications.findById(id), '輸入申請', id);
+      const mhlwStatus = input.mhlwStatus ?? input.status;
+      const mhlwOption = mhlwStatus
+        ? await repos.options.findByValue('mhlw_status', mhlwStatus)
+        : null;
+      if (mhlwStatus && !mhlwOption) throw new ValidationError('選べない状態です');
+      const customsOption = input.customsStatus
+        ? await repos.options.findByValue('customs_status', input.customsStatus)
+        : null;
+      if (input.customsStatus && !customsOption) throw new ValidationError('選べない状態です');
+      if (mhlwOption?.code === MHLW_STATUS_CODE.APPLIED) {
+        const shipment = await repos.shipments.findByPurchaseOrderId(current.purchaseOrderId);
+        if (!(input.awbNo?.trim() || current.awbNo || shipment?.blAwbNo)) {
+          throw new BusinessRuleViolationError('AWB（航空運送状番号）を入力してください');
+        }
+      }
+      if (customsOption && customsOption.code !== CUSTOMS_STATUS_CODE.NOT_STARTED) {
+        const effectiveMhlw = mhlwOption ?? await repos.options.findByValue('mhlw_status', current.mhlwStatus);
+        if (effectiveMhlw?.code !== MHLW_STATUS_CODE.CONFIRMED) {
+          throw new BusinessRuleViolationError('許可証の返送がまだです');
+        }
+      }
+      const today = todayInTokyo();
+      const derivedLegacyStatus = mhlwOption
+        ? mhlwOption.code === MHLW_STATUS_CODE.CONFIRMED
+          ? IMPORT_APPLICATION_STATUS.APPROVED
+          : [MHLW_STATUS_CODE.RETURNED, MHLW_STATUS_CODE.DEFICIENT].includes(mhlwOption.code as typeof MHLW_STATUS_CODE.RETURNED)
+            ? IMPORT_APPLICATION_STATUS.REJECTED
+            : mhlwOption.code === MHLW_STATUS_CODE.PREPARING
+              ? IMPORT_APPLICATION_STATUS.PREPARING
+              : IMPORT_APPLICATION_STATUS.APPLIED
+        : legacyStatus;
       await repos.importApplications.updateStatus(
         id,
         {
           ...input,
-          status,
+          status: derivedLegacyStatus,
+          awbNo: input.awbNo?.trim() || undefined,
+          mhlwStatus: mhlwOption?.value,
+          customsStatus: customsOption?.value,
+          permitReturnedDate: input.permitReturnedDate ??
+            (mhlwOption?.code === MHLW_STATUS_CODE.CONFIRMED && !current.permitReturnedDate ? today : undefined),
+          carrierSubmittedDate: input.carrierSubmittedDate ??
+            (customsOption?.code === CUSTOMS_STATUS_CODE.DOCS_SENT && !current.carrierSubmittedDate ? today : undefined),
+          importPermitDate: input.importPermitDate ??
+            (customsOption?.code === CUSTOMS_STATUS_CODE.CLEARED && !current.importPermitDate ? today : undefined),
           confirmedDate:
             input.confirmedDate ??
-            (status === IMPORT_APPLICATION_STATUS.APPROVED ? todayInTokyo() : undefined),
+            (legacyStatus === IMPORT_APPLICATION_STATUS.APPROVED ? today : undefined),
         },
         actor.id,
       );
