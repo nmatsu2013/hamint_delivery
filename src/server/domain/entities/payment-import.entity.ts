@@ -1,0 +1,3 @@
+export type PaymentImportMatchStatus='unmatched'|'customer_matched'|'invoice_matched'|'applied'|'ignored';
+export interface PaymentImportRowEntity {id:string;batchId:string;rowNo:number;transactionDate:string|null;payerName:string;payerNameNormalized:string;amount:number;currency:string;externalStatus:string|null;raw:Record<string,unknown>;matchStatus:PaymentImportMatchStatus;matchedCustomerId:string|null;matchedInvoiceId:string|null;appliedAt:string|null;appliedBy:string|null;}
+export interface PaymentImportBatchEntity {id:string;fileName:string;importedAt:string;rowCount:number;rows:PaymentImportRowEntity[];}

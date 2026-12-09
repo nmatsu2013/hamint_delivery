@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>受発注・輸入・配送フロー</title>
+<style>
+@page { size: 13.333in 7.5in; margin: 0; }
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #eef2f7; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif; color: #172033; }
+.slide { width: 13.333in; height: 7.5in; padding: .48in .55in .42in; background: #fff; page-break-after: always; position: relative; overflow: hidden; }
+.slide:last-child { page-break-after: auto; }
+h1 { font-size: 34px; margin: 0 0 8px; letter-spacing: .02em; }
+h2 { font-size: 26px; margin: 0 0 20px; padding-bottom: 10px; border-bottom: 3px solid #1f2937; }
+h3 { font-size: 18px; margin: 0 0 8px; }
+p { margin: 0; line-height: 1.55; }
+.sub { font-size: 15px; color: #64748b; }
+.accent { color: #145fc6; }
+.red { color: #d93030; }
+.green { color: #087f70; }
+.purple { color: #6334bf; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.card { border: 1.5px solid #d8e0eb; border-radius: 13px; padding: 14px 16px; background: #fff; }
+.card.blue { background: #f2f7ff; border-color: #bcd3f5; }
+.card.green { background: #effaf8; border-color: #a9ddd5; }
+.card.pink { background: #fff4f6; border-color: #efbdca; }
+.card.purple { background: #f7f3ff; border-color: #d4c5f3; }
+.card.orange { background: #fff8ef; border-color: #efcf9f; }
+.big { font-size: 21px; font-weight: 700; }
+.small { font-size: 13px; color: #526078; }
+.list { margin: 8px 0 0; padding-left: 20px; font-size: 16px; line-height: 1.55; }
+.list li { margin: 5px 0; }
+.pill { display: inline-block; padding: 4px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #e8f1ff; color: #145fc6; margin-right: 5px; }
+.flow { display: flex; align-items: center; gap: 7px; margin-top: 18px; }
+.step { flex: 1; min-height: 68px; border: 2px solid #2c62bf; border-radius: 12px; padding: 10px 8px; text-align: center; background: #f5f8ff; font-size: 16px; font-weight: 700; }
+.step.green { border-color: #078678; background: #effaf8; }
+.step.purple { border-color: #6334bf; background: #f7f3ff; }
+.arrow { color: #667085; font-size: 25px; font-weight: 700; }
+.note { margin-top: 12px; padding: 9px 12px; border-left: 5px solid #2878e3; background: #eef5ff; font-size: 14px; }
+.table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table th { text-align: left; background: #f1f5f9; color: #475569; padding: 8px 9px; border-bottom: 2px solid #cbd5e1; }
+.table td { padding: 8px 9px; border-bottom: 1px solid #dbe2ea; vertical-align: top; line-height: 1.4; }
+.table.compact td { padding-top: 6px; padding-bottom: 6px; }
+.state { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 13px 0 16px; }
+.state > div { border-radius: 11px; padding: 12px; text-align: center; background: #f3f6fa; border: 1px solid #d5dde8; }
+.state b { display: block; font-size: 17px; margin-bottom: 4px; }
+.footer { position: absolute; left: .55in; bottom: .18in; color: #94a3b8; font-size: 11px; }
+.page { position: absolute; right: .55in; bottom: .18in; color: #94a3b8; font-size: 11px; }
+.hero { padding-top: 1.05in; }
+.hero h1 { font-size: 44px; line-height: 1.2; }
+.hero .sub { font-size: 19px; margin-top: 10px; }
+.hero .grid3 { margin-top: 38px; }
+.answer { display: grid; grid-template-columns: 50px 1fr; gap: 6px 10px; align-items: start; }
+.q { display: inline-block; color: #fff; background: #d93030; border-radius: 16px; padding: 3px 8px; font-weight: 700; font-size: 12px; text-align: center; }
+.answer p { font-size: 14px; line-height: 1.38; padding-top: 1px; }
+.two-col-answers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 28px; }
+</style>
+</head>
+<body>
+
+<section class="slide hero">
+  <div class="pill">12/2 打ち合わせ反映版</div>
+  <h1>受発注・輸入・配送フロー</h1>
+  <p class="sub">meet_revised.pdf と 1202_doc.md の確定事項を整理</p>
+  <div class="grid3">
+    <div class="card blue"><h3>受注起点</h3><p class="big">見積機能は作らない</p><p class="small">FAX・LINE・メールで受注</p></div>
+    <div class="card purple"><h3>発注条件</h3><p class="big">保留通知でも発注可</p><p class="small">未入金は原則不可。月締め等は例外</p></div>
+    <div class="card green"><h3>配送</h3><p class="big">韓国からクリニックへ直送</p><p class="small">倉庫・在庫・入庫・検品は管理しない</p></div>
+  </div>
+  <div class="note">本資料では、回答が確定している内容を本文に反映し、未確定事項だけを最後に分けています。</div>
+  <div class="footer">受発注システム 打ち合わせ反映資料</div><div class="page">1</div>
+</section>
+
+<section class="slide">
+  <h2>全体の流れ</h2>
+  <div class="flow">
+    <div class="step">受注登録<br><span class="small">営業担当</span></div><div class="arrow">→</div>
+    <div class="step purple">請求書送付<br><span class="small">事務担当</span></div><div class="arrow">→</div>
+    <div class="step purple">入金状態更新<br><span class="small">保留／入金済</span></div><div class="arrow">→</div>
+    <div class="step green">メーカーへ発注<br><span class="small">製品準備・予約</span></div>
+  </div>
+  <div class="flow">
+    <div class="step green">AWBを通知<br><span class="small">韓国メーカー → 事務</span></div><div class="arrow">→</div>
+    <div class="step purple">輸入確認申請<br><span class="small">自社 → 地方厚生局</span></div><div class="arrow">→</div>
+    <div class="step purple">許可証を通関部へ送付</div><div class="arrow">→</div>
+    <div class="step green">通関・配達<br><span class="small">クリニックが受領</span></div>
+  </div>
+  <div class="grid3" style="margin-top:22px">
+    <div class="card pink"><h3>重要</h3><p>国際宅配の予約は<strong>韓国メーカー</strong>が行い、AWB番号を発行します。</p></div>
+    <div class="card blue"><h3>申請</h3><p>AWB登録後、自社が<strong>輸入確認申請</strong>を行います。</p></div>
+    <div class="card orange"><h3>通関</h3><p>許可証がなければ保税区域から出せません。</p></div>
+  </div>
+  <div class="footer">受発注システム 打ち合わせ反映資料</div><div class="page">2</div>
+</section>
+
+<section class="slide">
+  <h2>受注・請求・入金のルール</h2>
+  <div class="grid2">
+    <div>
+      <div class="card blue"><h3>受注</h3><ul class="list"><li>受付方法：<strong>FAX・LINE・メール</strong></li><li>電話は誤り防止のため受け付けない</li><li>見積は任意。システムに見積機能は作らない</li></ul></div>
+      <div class="card" style="margin-top:14px"><h3>請求</h3><ul class="list"><li>通常は受注後すぐに前請求</li><li>月締め顧客は請求・入金工程をスキップ表示</li><li>決済手数料はシステムで扱わない</li></ul></div>
+    </div>
+    <div>
+      <h3>入金状態</h3>
+      <div class="state">
+        <div><b>未入金</b><span class="small">原則発注不可</span></div>
+        <div><b>保留</b><span class="small">追加情報必要</span></div>
+        <div><b>保留</b><span class="small">通常</span></div>
+        <div><b>入金済み</b><span class="small">資金確定</span></div>
+      </div>
+      <div class="card purple"><h3>発注してよい状態</h3><p class="big">保留2種・入金済み</p><p class="small">月締め顧客、または理由を記録した入金前発注も例外として許可</p></div>
+      <div class="note">受注の完了条件：<strong>入金済み ＋ 到着日あり</strong></div>
+    </div>
+  </div>
+  <div class="footer">受発注システム 打ち合わせ反映資料</div><div class="page">3</div>
+</section>
+
+<section class="slide">
+  <h2>単価・割引・請求金額</h2>
+  <div class="grid2">
+    <div>
+      <h3>単価の決定順</h3>
+      <div class="card blue"><p class="big">1. 顧客別単価</p><p class="small">有効期間内の個別価格を優先。割引率は重ねない</p></div>
+      <div class="arrow" style="text-align:center">↓</div>
+      <div class="card purple"><p class="big">2. 標準単価 × 顧客別割引率</p><p class="small">割引率には有効期間を設定</p></div>
+      <div class="arrow" style="text-align:center">↓</div>
+      <div class="card"><p class="big">3. 標準単価</p><p class="small">個別価格・割引率がない場合</p></div>
+    </div>
+    <div>
+      <div class="card green"><h3>確定ルール</h3><ul class="list"><li>適用日は<strong>受注日</strong></li><li>円未満は<strong>切り捨て</strong></li><li>受注時に単価・標準単価・割引率・根拠を保存</li><li>後で価格を変更しても過去の受注は変えない</li></ul></div>
+      <div class="card orange" style="margin-top:16px"><h3>計算例</h3><p class="big">標準 1,005円 × 90% ＝ 904円</p><p class="small">904.5円を切り捨て</p></div>
+      <div class="note">消費税の端数処理、送料・輸入代行手数料を請求に含めるかは未確定です。</div>
+    </div>
+  </div>
+  <div class="footer">受発注システム 打ち合わせ反映資料</div><div class="page">4</div>
+</section>
+
+<section class="slide">
+  <h2>輸入確認・通関</h2>
+  <div class="grid2">
+    <div>
+      <div class="card purple"><h3>輸入確認</h3><p><strong>AWB番号を先に登録</strong>してから、地方厚生局へ輸入確認申請を行います。</p></div>
+      <table class="table compact" style="margin-top:14px"><tr><th>状態</th><th>扱い</th></tr><tr><td>申請準備中</td><td>AWB待ち・書類作成</td></tr><tr><td>申請済／再提出済</td><td>進行中</td></tr><tr><td>差戻し／不備</td><td class="red">異常として表示</td></tr><tr><td>確認済（許可証受領）</td><td class="green">完了</td></tr></table>
+    </div>
+    <div>
+      <div class="card orange"><h3>通関</h3><p>許可証を国際宅配業者の<strong>通関部</strong>へ送付します。許可証受領前は通関工程へ進めません。</p></div>
+      <table class="table compact" style="margin-top:14px"><tr><th>状態</th><th>扱い</th></tr><tr><td>未着手</td><td>許可証待ち</td></tr><tr><td>許可証送付済</td><td>進行中</td></tr><tr><td>不備／不許可</td><td class="red">異常として表示</td></tr><tr><td>通関済</td><td class="green">完了</td></tr></table>
+    </div>
+  </div>
+  <div class="note">差戻し・不備・不許可は頻繁に起こるため、状態は運用中に追加できる設計にします。</div>
+  <div class="footer">受発注システム 打ち合わせ反映資料</div><div class="page">5</div>
+</section>
+
+<section class="slide">
+  <h2>配送・検索・管理項目</h2>
+  <div class="grid2">
+    <div>
+      <h3>配送で記録する項目</h3>
+      <table class="table compact"><tr><th>項目</th><th>内容</th></tr><tr><td>宅配業者</td><td>DHL／UPS／EMS／FedEx</td></tr><tr><td>予約日</td><td>予約は韓国メーカーが実施</td></tr><tr><td>AWB番号</td><td>メーカーから事務担当へ通知</td></tr><tr><td>自社管理番号</td><td>発送ごとに1つ</td></tr><tr><td>発送日・到着予定日・到着日</td><td>到着予定日は何度でも変更可</td></tr></table>
+    </div>
+    <div>
+      <h3>納期問い合わせに必要な検索</h3>
+      <div class="card blue"><ul class="list"><li>クリニック名・名称パターン</li><li>受注番号・製品名</li><li>入金／輸入確認／通関の状態</li><li>AWB・自社管理番号</li><li>到着予定日・到着日</li></ul></div>
+      <div class="card green" style="margin-top:14px"><h3>備考タグ</h3><p>急ぎ／振込証明受領／入金前発注／差戻し・不備対応／その他</p></div>
+    </div>
+  </div>
+  <div class="footer">受発注システム 打ち合わせ反映資料</div><div class="page">6</div>
+</section>
+
+<section class="slide">
+  <h2>利用者と権限</h2>
+  <div class="grid3">
+    <div class="card pink"><h3>管理者</h3><p class="big">すべての操作</p><ul class="list"><li>利用者追加・無効化</li><li>全マスタ編集</li><li>原価閲覧</li></ul></div>
+    <div class="card purple"><h3>事務担当</h3><p class="big">業務運用・マスタ編集</p><ul class="list"><li>請求・入金・発注</li><li>輸入確認・通関・配送</li><li>製品・価格・割引率編集</li></ul></div>
+    <div class="card blue"><h3>営業担当</h3><p class="big">受注と問い合わせ対応</p><ul class="list"><li>受注登録・編集</li><li>備考追加・一覧閲覧</li><li><strong>仕入価格は非表示</strong></li></ul></div>
+  </div>
+  <div class="note">権限判定は画面だけでなく、必ずサーバー側でも行います。</div>
+  <div class="footer">受発注システム 打ち合わせ反映資料</div><div class="page">7</div>
+</section>
+
+<section class="slide">
+  <h2>確認事項への回答（確定・仮決定）</h2>
+  <div class="two-col-answers">
+    <div class="answer"><span class="q">Q1</span><p>輸入確認申請は<strong>自社（輸入者）</strong>が行う。</p></div>
+    <div class="answer"><span class="q">Q2</span><p>顧客別単価 → 標準単価×割引率 → 標準単価の順。受注日基準、円未満切捨て。</p></div>
+    <div class="answer"><span class="q">Q4</span><p>韓国から直送するため、在庫・入庫・検品・ロットは管理しない。</p></div>
+    <div class="answer"><span class="q">Q6</span><p>顧客ごとに複数の振込名義・名称パターンを登録する。</p></div>
+    <div class="answer"><span class="q">Q8</span><p>未入金は原則発注不可。保留2種は発注可。月締め・理由付きは例外。</p></div>
+    <div class="answer"><span class="q">Q13</span><p>月締め顧客は入金前でも発注・配達を止めない。</p></div>
+    <div class="answer"><span class="q">Q15</span><p>顧客別割引率を有効期間付きマスタで管理する。</p></div>
+    <div class="answer"><span class="q">Q24</span><p>決済手数料は扱わず、請求書額面が入金される前提。</p></div>
+    <div class="answer"><span class="q">Q29</span><p>仕入価格は管理者・事務のみ閲覧。営業には見せない。</p></div>
+    <div class="answer"><span class="q">Q30</span><p>役割は管理者・事務担当・営業担当の3つ。</p></div>
+  </div>
+  <div class="note">AWBは韓国メーカーから事務担当へ通知し、輸入確認申請前に登録します。</div>
+  <div class="footer">受発注システム 打ち合わせ反映資料</div><div class="page">8</div>
+</section>
+
+<section class="slide">
+  <h2>引き続き確認が必要な事項</h2>
+  <div class="grid2">
+    <table class="table compact"><tr><th>No.</th><th>確認内容</th></tr><tr><td>Q3</td><td>請求書番号の採番方法</td></tr><tr><td>Q5</td><td>サンプル・初回取引の価格</td></tr><tr><td>Q7</td><td>+7日・+14日のアラート運用</td></tr><tr><td>Q9</td><td>メーカー数、発注書の形式・送付方法</td></tr><tr><td>Q10</td><td>輸入確認が不要な製品</td></tr><tr><td>Q11</td><td>休診日・遠隔地の確認方法</td></tr><tr><td>Q14</td><td>単価の単位・入数</td></tr><tr><td>Q16–18</td><td>送料等、消費税端数、インボイス様式</td></tr></table>
+    <table class="table compact"><tr><th>No.</th><th>確認内容</th></tr><tr><td>Q19–21</td><td>振込手数料、過不足入金、欠品・取消の精算</td></tr><tr><td>Q22–23</td><td>複数院の請求先、月締め支払期限</td></tr><tr><td>Q25</td><td>メーカー支払の通貨・手数料</td></tr><tr><td>Q26</td><td>為替レートの基準日</td></tr><tr><td>Q27–28</td><td>国際送料、関税・輸入消費税の負担者</td></tr><tr><td>Q31以降</td><td>Excel列・運用担当・入力方法の詳細</td></tr><tr><td>資料</td><td>決済会社CSV、輸入確認書類、請求書見本</td></tr></table>
+  </div>
+  <div class="note">未確定事項は仮の扱いで実装し、定数・選択肢マスタで後から変更できるようにします。</div>
+  <div class="footer">受発注システム 打ち合わせ反映資料</div><div class="page">9</div>
+</section>
+
+</body>
+</html>

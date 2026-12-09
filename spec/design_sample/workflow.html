@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>受注〜配達 業務フロー</title>
+<style>
+@page { size: A2 landscape; margin: 10mm; }
+:root {
+  --ink: #1d2433; --sub: #5b6475; --line: #dfe3ea; --bg: #f6f7fa; --card: #ffffff; --soft: #f1f3f7;
+  --accent: #1f6feb; --accent-soft: #e8f0fe; --new: #0f8a5f; --new-soft: #e3f5ec;
+  --rule: #b95c00; --rule-soft: #fff1e0; --warn: #c62828; --warn-soft: #fdecec;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { background: var(--bg); color: var(--ink);
+  font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", sans-serif;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.page { max-width: 2000px; margin: 0 auto; padding: 40px 40px 48px; }
+code { font-family: "SF Mono", Menlo, monospace; font-size: .9em; }
+
+/* header */
+header { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 26px; }
+.kicker { font-size: 15px; font-weight: 700; color: var(--accent); letter-spacing: .08em; margin-bottom: 6px; }
+h1 { font-size: 40px; font-weight: 800; line-height: 1.25; }
+.lead { font-size: 18px; color: var(--sub); margin-top: 8px; }
+.legend { display: flex; gap: 14px; font-size: 14px; color: var(--sub); flex-wrap: wrap; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 16px; height: 16px; border-radius: 4px; display: inline-block; }
+
+h2 { font-size: 22px; font-weight: 800; margin: 0 0 14px; display: flex; align-items: center; gap: 10px; }
+h2 .n { font-size: 13px; font-weight: 800; color: #fff; background: var(--ink); border-radius: 6px; padding: 3px 8px; }
+section { margin-bottom: 30px; }
+
+/* principles */
+.principles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.pr { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 22px; }
+.pr h3 { font-size: 19px; margin-bottom: 6px; }
+.pr p { font-size: 15.5px; line-height: 1.7; color: #384152; }
+
+/* flow */
+.flow { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 14px; position: relative; }
+.uc { background: var(--card); border: 1px solid var(--line); border-radius: 14px; display: flex; flex-direction: column; overflow: hidden; position: relative; }
+.uc + .uc::before { content: "→"; position: absolute; left: -14px; top: 30px; width: 14px; text-align: center; color: #9aa2b1; font-size: 20px; }
+.uc-top { background: var(--accent-soft); padding: 14px 14px 12px; text-align: center; }
+.uc.new .uc-top { background: var(--new-soft); }
+.uc-id { font-family: "SF Mono", Menlo, monospace; font-size: 13px; font-weight: 800; color: var(--accent); }
+.uc.new .uc-id { color: var(--new); }
+.uc-name { font-size: 21px; font-weight: 800; margin: 2px 0 2px; }
+.uc-sub { font-size: 13.5px; color: var(--sub); }
+.uc-body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.lbl { font-size: 11.5px; font-weight: 800; color: var(--sub); letter-spacing: .04em; margin-bottom: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip { font-size: 12.5px; font-weight: 700; border-radius: 999px; padding: 3px 9px; background: var(--soft); color: var(--ink); white-space: nowrap; }
+.chip.a-sales { background: #e8f0fe; color: #1a56c4; }
+.chip.a-office { background: #efe9fb; color: #5b33b0; }
+.chip.a-clinic { background: #fde9f1; color: #b0245e; }
+.chip.a-maker { background: #e6f6f4; color: #0d7466; }
+.chip.a-carrier { background: #fff1e0; color: #a14f00; }
+.chip.a-mhlw { background: #eef1f4; color: #3f4a5a; }
+.purpose { font-size: 14px; line-height: 1.6; }
+ul.rules { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+ul.rules li { font-size: 13.5px; line-height: 1.55; }
+.rid { font-family: "SF Mono", Menlo, monospace; font-size: 11.5px; font-weight: 800; color: var(--rule); background: var(--rule-soft); border-radius: 4px; padding: 1px 5px; margin-right: 5px; white-space: nowrap; }
+.done, .exc { font-size: 13px; line-height: 1.55; border-radius: 10px; padding: 8px 10px; }
+.done { background: var(--new-soft); } .done b { color: var(--new); }
+.exc { background: var(--warn-soft); } .exc b { color: var(--warn); }
+.uc-body .spacer { flex: 1; }
+
+/* side lanes */
+.lanes { display: grid; grid-template-columns: 2fr 5fr; gap: 14px; margin-top: 14px; }
+.lane { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: grid; gap: 14px; }
+.lane.m { grid-template-columns: 1fr; }
+.lane.v { grid-template-columns: 1.1fr 1fr 1fr; }
+.lane-head { display: flex; align-items: baseline; gap: 10px; }
+.lane-head .uc-id { font-size: 14px; }
+.lane-head .uc-name { font-size: 20px; margin: 0; }
+.lane p { font-size: 14px; line-height: 1.6; }
+.lane ol { padding-left: 1.3em; } .lane ol li { font-size: 14px; line-height: 1.6; }
+.memo { background: var(--soft); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; line-height: 1.6; color: var(--sub); }
+
+/* bottom */
+.bottom { display: grid; grid-template-columns: 1.25fr 1fr 1fr; gap: 16px; align-items: start; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; }
+.panel h3 { font-size: 18px; margin-bottom: 10px; }
+.panel ul.rules li { font-size: 14.5px; }
+table { width: 100%; border-collapse: collapse; }
+th { text-align: left; font-size: 12.5px; color: var(--sub); padding: 6px 8px; border-bottom: 2px solid var(--line); }
+td { font-size: 14px; padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.5; }
+td.k { white-space: nowrap; font-weight: 700; }
+.note { margin-top: 12px; background: var(--accent-soft); border-left: 4px solid var(--accent); border-radius: 0 10px 10px 0; padding: 10px 12px; font-size: 13.5px; line-height: 1.6; }
+.panel ul.plain { padding-left: 1.2em; } .panel ul.plain li { font-size: 14.5px; line-height: 1.7; }
+.panel.check { border-color: var(--rule); }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+footer { font-size: 12.5px; color: #9aa2b1; margin-top: 10px; display: flex; justify-content: space-between; }
+
+@media (max-width: 1400px) {
+  .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .uc + .uc::before { display: none; }
+  .lanes, .bottom, .principles { grid-template-columns: 1fr; }
+  .lane.v { grid-template-columns: 1fr; }
+  header { flex-direction: column; align-items: flex-start; }
+}
+@media (max-width: 640px) {
+  .page { padding: 20px 16px 32px; }
+  .flow { grid-template-columns: 1fr; }
+  h1 { font-size: 28px; }
+}
+@media print { body { background: #fff; } .page { max-width: none; padding: 0; } }
+</style>
+</head>
+<body>
+<div class="page">
+
+<header>
+  <div>
+    <div class="kicker">業務要求仕様 ・ 一枚資料</div>
+    <h1>受注から配達まで：ワークフロー・業務ルール・アクター</h1>
+    <p class="lead">Excel（オーダー管理表）の 1 行 ＝ 受注明細 1 件。見積からクリニックへの配達まで、左から右へ進む。</p>
+  </div>
+  <div class="legend">
+    <span><i class="sw" style="background:var(--new-soft);border:1px solid var(--new)"></i>新しく持つ業務</span>
+    <span><i class="sw" style="background:var(--accent-soft);border:1px solid var(--accent)"></i>今ある業務</span>
+    <span><i class="sw" style="background:var(--rule-soft);border:1px solid var(--rule)"></i>業務ルール（BR）</span>
+  </div>
+</header>
+
+<section>
+  <div class="principles">
+    <div class="pr"><h3>① 請求が先、発送が後</h3><p>受注するとすぐ請求書を送り、入金を確かめてから発注・発送する。<b>未入金なら配達を止める。</b></p></div>
+    <div class="pr"><h3>② 国際宅配でクリニックへ直送</h3><p>DHL・UPS・EMS・FedEx で韓国から直接送る。日本の倉庫は通らない。AWB 番号で追跡し、クリニックへの配達日まで記録する。</p></div>
+    <div class="pr"><h3>③ 経過はメモで残す</h3><p>「日付と状況」のやりとりを日付ごとに残し、オーダー管理表で 1 列にまとめて見る。</p></div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="n">1</span>ワークフロー</h2>
+  <div class="flow">
+
+    <div class="uc new">
+      <div class="uc-top"><div class="uc-id">UC-01</div><div class="uc-name">見積</div><div class="uc-sub">見積依頼に回答</div></div>
+      <div class="uc-body">
+        <div><div class="lbl">アクター</div><div class="chips"><span class="chip a-sales">営業担当</span><span class="chip a-clinic">クリニック</span></div></div>
+        <div><div class="lbl">目的</div><p class="purpose">施設からの見積依頼に、製品・数量・単価を回答する</p></div>
+        <div><div class="lbl">業務ルール</div><ul class="rules">
+          <li><span class="rid">BR-11</span>見積番号は重複しない</li>
+          <li><span class="rid">BR-12</span>受注にした見積は変更できない。1 つの見積から受注は 1 件だけ</li>
+          <li><span class="rid">BR-13</span>受注の単価は価格マスタで決める（見積の単価は参考）</li>
+        </ul></div>
+        <div class="spacer"></div>
+        <div class="done"><b>完了：</b>未送付 → 送付済 → 受注済 と進み、受注済みなら受注とひもづく</div>
+        <div class="exc"><b>例外：</b>受注前の見積変更は上書きし、備考に「見積変更」と残す</div>
+      </div>
+    </div>
+
+    <div class="uc">
+      <div class="uc-top"><div class="uc-id">UC-02</div><div class="uc-name">受注</div><div class="uc-sub">注文を受ける</div></div>
+      <div class="uc-body">
+        <div><div class="lbl">アクター</div><div class="chips"><span class="chip a-sales">営業担当</span><span class="chip a-clinic">クリニック</span></div></div>
+        <div><div class="lbl">目的</div><p class="purpose">施設からの注文を受注として記録し、後の工程を始める</p></div>
+        <div><div class="lbl">業務ルール</div><ul class="rules">
+          <li><span class="rid">BR-21</span>受注の単価は登録時に確定し、後で価格マスタを変えても変わらない</li>
+          <li><span class="rid">BR-22</span>取消は未発送のものだけ。発注済みならメーカーへの取消可否を確認する</li>
+        </ul></div>
+        <div class="spacer"></div>
+        <div class="done"><b>完了：</b>受注と明細が登録され、状態が「受付」。見積からなら見積に受注がひもづく</div>
+        <div class="exc"><b>例外：</b>在庫が「未」のまま発注しない。在庫が無ければ経過メモに記録し、施設に連絡する</div>
+      </div>
+    </div>
+
+    <div class="uc">
+      <div class="uc-top"><div class="uc-id">UC-03</div><div class="uc-name">請求（前請求）</div><div class="uc-sub">すぐ請求書を送る</div></div>
+      <div class="uc-body">
+        <div><div class="lbl">アクター</div><div class="chips"><span class="chip a-office">事務担当</span></div></div>
+        <div><div class="lbl">目的</div><p class="purpose">発送の前に代金を請求し、入金を受ける準備をする</p></div>
+        <div><div class="lbl">業務ルール</div><ul class="rules">
+          <li><span class="rid">BR-31</span>1 つの受注に対して請求は 1 件。二重に作れない</li>
+          <li><span class="rid">BR-32</span>月締めの施設はこのユースケースを使わない（UC-08）</li>
+          <li><span class="rid">BR-33</span>送付日が決まるまで支払期限は空欄でよい</li>
+          <li><span class="rid">BR-34</span>発行した請求は削除しない。訂正は履歴を残す</li>
+        </ul></div>
+        <div class="spacer"></div>
+        <div class="done"><b>完了：</b>請求が作られ、送付日・送付方法・支払期限が記録されている</div>
+        <div class="exc"><b>例外：</b>送付を忘れていないか、オーダー管理表の「請求書未送付」で毎日確かめる</div>
+      </div>
+    </div>
+
+    <div class="uc">
+      <div class="uc-top"><div class="uc-id">UC-04</div><div class="uc-name">入金</div><div class="uc-sub">入金を確かめる</div></div>
+      <div class="uc-body">
+        <div><div class="lbl">アクター</div><div class="chips"><span class="chip a-office">事務担当</span><span class="chip a-clinic">クリニック</span></div></div>
+        <div><div class="lbl">目的</div><p class="purpose">振込みを確かめ、発注・配達へ進めてよいか判断する</p></div>
+        <div><div class="lbl">業務ルール</div><ul class="rules">
+          <li><span class="rid">BR-41</span>未入金の金額は保存せず、請求金額 − 入金合計で計算する</li>
+          <li><span class="rid">BR-42</span>入金済みでも、配達が終わるまで受注は「完了」にしない（BR-04）</li>
+          <li><span class="rid">BR-43</span>アラート日（送付日 + 7 日）を過ぎて未入金なら施設へ連絡し、経過メモに残す</li>
+        </ul></div>
+        <div class="spacer"></div>
+        <div class="done"><b>完了：</b>請求が「入金済」。配達済みなら受注も「完了」になる</div>
+        <div class="exc"><b>例外：</b>振込み名義が施設名と違うことがある。施設マスタの「振込み名義」で照合する。過不足は経過メモに残して施設に確認</div>
+      </div>
+    </div>
+
+    <div class="uc">
+      <div class="uc-top"><div class="uc-id">UC-05</div><div class="uc-name">発注</div><div class="uc-sub">韓国メーカーへ</div></div>
+      <div class="uc-body">
+        <div><div class="lbl">アクター</div><div class="chips"><span class="chip a-office">事務担当</span><span class="chip a-maker">韓国メーカー</span></div></div>
+        <div><div class="lbl">目的</div><p class="purpose">受注した製品をメーカーに注文し、発送の準備をしてもらう</p></div>
+        <div><div class="lbl">業務ルール</div><ul class="rules">
+          <li><span class="rid">BR-51</span>発注は受注明細にひもづける（受注に紐づかない発注はしない）</li>
+          <li><span class="rid">BR-52</span>受注の数量を超えて発注しない</li>
+          <li><span class="rid">BR-53</span>入金前に発注した場合も、未入金なら配達を保留する（BR-03）</li>
+        </ul></div>
+        <div class="spacer"></div>
+        <div class="done"><b>完了：</b>発注が「発注済」で、対象の受注明細が「発注済」</div>
+        <div class="exc"><b>例外：</b>欠品・納期遅れは経過メモに残し、施設へ連絡する。取消は未発送のときだけ</div>
+      </div>
+    </div>
+
+    <div class="uc">
+      <div class="uc-top"><div class="uc-id">UC-06</div><div class="uc-name">薬監</div><div class="uc-sub">輸入確認の書類</div></div>
+      <div class="uc-body">
+        <div><div class="lbl">アクター</div><div class="chips"><span class="chip a-office">事務担当</span><span class="chip a-mhlw">地方厚生局</span><span class="chip a-carrier">国際宅配業者</span></div></div>
+        <div><div class="lbl">目的</div><p class="purpose">日本の通関に必要な輸入確認（薬監証明）を受け、輸送業者に渡す</p></div>
+        <div><div class="lbl">業務ルール</div><ul class="rules">
+          <li><span class="rid">BR-61</span>輸送業者へ提出するまで、製品は日本で通関できない</li>
+          <li><span class="rid">BR-62</span>差し戻されたら状態を「差戻し」にし、理由を備考に残して再申請する</li>
+          <li><span class="rid">BR-63</span>薬監が必要かの判断は専門家が行う。システムは記録だけを行う</li>
+        </ul></div>
+        <div class="spacer"></div>
+        <div class="done"><b>完了：</b>輸入申請が「承認」で、輸送業者への提出日が記録されている</div>
+        <div class="exc"><b>例外：</b>返送が遅れると配達が遅れる。発送予定日が近いのに返送日が空欄のものを確かめる</div>
+      </div>
+    </div>
+
+    <div class="uc new">
+      <div class="uc-top"><div class="uc-id">UC-07</div><div class="uc-name">直送・配達</div><div class="uc-sub">国際宅配で届ける</div></div>
+      <div class="uc-body">
+        <div><div class="lbl">アクター</div><div class="chips"><span class="chip a-office">事務担当</span><span class="chip a-maker">韓国メーカー</span><span class="chip a-carrier">国際宅配業者</span><span class="chip a-clinic">クリニック</span></div></div>
+        <div><div class="lbl">目的</div><p class="purpose">メーカーからクリニックへ直接届け、配達日まで記録する</p></div>
+        <div><div class="lbl">業務ルール</div><ul class="rules">
+          <li><span class="rid">BR-71</span>1 件の直送に、発注・受注・配送先のすべてをひもづける</li>
+          <li><span class="rid">BR-72</span>配達が週末にかかるときは、土曜配達（午前 10 時以降）を申し込む</li>
+          <li><span class="rid">BR-73</span>未入金なら配達を保留する（BR-03）</li>
+        </ul></div>
+        <div class="spacer"></div>
+        <div class="done"><b>完了：</b>配達日が記録され、受注明細は「出荷済」。入金済みなら受注は「完了」</div>
+        <div class="exc"><b>例外：</b>事務所経由の転送は、到着日・転送方法・伝票番号を記録し、国内配送を別に登録する。日付が未確定なら空欄にし経過メモに残す（BR-07）</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="lanes">
+    <div class="lane m">
+      <div class="lane-head"><span class="uc-id">UC-08</span><span class="uc-name">月締め請求</span><span class="uc-sub">UC-03 の代わり（月締めの施設だけ）</span></div>
+      <div class="chips"><span class="chip a-office">事務担当</span></div>
+      <p>契約のある施設に 1 か月分の受注をまとめて請求する。20 日締めは前月 21 日〜当月 20 日、末締めは当月 1 日〜末日。送付と入金確認は UC-03・UC-04 と同じ。</p>
+      <ul class="rules">
+        <li><span class="rid">BR-81</span>同じ施設・同じ月の月締め請求は 1 件だけ</li>
+        <li><span class="rid">BR-82</span>すでに請求に含めた明細は、もう一度含めない</li>
+        <li><span class="rid">BR-83</span>月締めの施設は、入金前でも配達してよい（BR-03 の例外。要確認）</li>
+      </ul>
+      <div class="done"><b>完了：</b>対象月の請求が 1 件作られ、締め期間内の明細がすべて含まれている</div>
+    </div>
+    <div class="lane v">
+      <div>
+        <div class="lane-head" style="margin-bottom:8px"><span class="uc-id" style="color:var(--new)">UC-09</span><span class="uc-name">オーダー管理表で見張る</span></div>
+        <div class="chips" style="margin-bottom:8px"><span class="chip a-sales">営業担当</span><span class="chip a-office">事務担当</span></div>
+        <p>Excel の Sheet1 と同じ 1 行 1 明細の表で、全工程（UC-01〜08）の進み具合と遅れを見る。</p>
+      </div>
+      <div>
+        <div class="lbl">できること</div>
+        <ol>
+          <li>受注〜配達の項目を 1 行で見る（A〜AT 列）</li>
+          <li>施設名・請求書番号・発注書番号・商品名・AWB で検索</li>
+          <li>営業担当・受注日で絞り込む</li>
+          <li>アラート：未入金で期限超過／未配達／請求書未送付</li>
+          <li>受注の詳細を開き、経過メモを追加する</li>
+        </ol>
+      </div>
+      <div>
+        <div class="lbl">業務ルール</div>
+        <ul class="rules" style="margin-bottom:10px">
+          <li><span class="rid">BR-91</span>表は見るだけ。変更はそれぞれのユースケースの画面で行う</li>
+          <li><span class="rid">BR-92</span>経過メモは消さずに無効にする（履歴を残す）</li>
+        </ul>
+        <div class="memo">経過メモの例<br>11/20 発送日未定（萌さんに確認中）<br>11/22 DHL 予約済み、配達予定 11/27</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="bottom">
+    <div class="panel">
+      <h2 style="font-size:20px"><span class="n">2</span>全体に共通する業務ルール</h2>
+      <ul class="rules">
+        <li><span class="rid">BR-01</span>管理の単位は<b>受注明細</b>。1 明細は 見積 → 受注 → 請求 → 入金 → 発注 → 薬監 → 配達 の順に進む</li>
+        <li><span class="rid">BR-02</span>請求は受注単位の<b>前請求</b>が標準。月締めの施設だけ月ごとにまとめる</li>
+        <li><span class="rid">BR-03</span><b>未入金の受注は配達を保留する</b></li>
+        <li><span class="rid">BR-04</span>受注の「完了」は、<b>入金済み かつ 配達済み</b>になったとき（順番はどちらが先でもよい）</li>
+        <li><span class="rid">BR-05</span>発送は韓国からクリニックへの<b>直送</b>が標準。事務所を経由して転送するときだけ国内配送を別に記録する</li>
+        <li><span class="rid">BR-06</span>選択肢の項目（担当・方法・単位・業者など）は選択肢マスタの値だけを使う。「-」は未設定として扱う</li>
+        <li><span class="rid">BR-07</span>日付が未確定（Excel の「?」）のときは空欄にし、経過メモに理由を残す</li>
+        <li><span class="rid">BR-08</span>すべての登録・変更は、誰がいつ何を変えたかを操作履歴に残す</li>
+      </ul>
+      <h3 style="margin-top:18px">期限とアラート（保存せず、日付から計算）</h3>
+      <table>
+        <tr><th>名前</th><th>計算</th><th>使い方</th></tr>
+        <tr><td class="k">アラート日</td><td>請求書送付日 + 7 日</td><td>過ぎても未入金なら連絡する</td></tr>
+        <tr><td class="k">支払期限</td><td>請求書送付日 + 14 日</td><td>請求書に書く期限</td></tr>
+        <tr><td class="k">入金後 21 日</td><td>入金確認日 + 21 日</td><td>配達完了の目安</td></tr>
+        <tr><td class="k">受注後 21 日</td><td>受注日 + 21 日</td><td>配達完了の目安</td></tr>
+      </table>
+    </div>
+
+    <div class="panel">
+      <h2 style="font-size:20px"><span class="n">3</span>アクター</h2>
+      <table>
+        <tr><th style="width:130px">アクター</th><th>役割</th><th style="width:96px">関わる UC</th></tr>
+        <tr><td class="k"><span class="chip a-sales">営業担当</span></td><td>見積・受注を受ける。担当は市山・小林・福田（両方担当もある）</td><td>01, 02, 09</td></tr>
+        <tr><td class="k"><span class="chip a-office">事務担当</span></td><td>請求書の送付、入金確認、発注、薬監書類、輸送業者の手配、配達の追跡</td><td>03–09</td></tr>
+        <tr><td class="k"><span class="chip a-clinic">クリニック</span></td><td>見積を依頼し、注文し、代金を振り込み、製品を受け取る</td><td>01, 02, 04, 07</td></tr>
+        <tr><td class="k"><span class="chip a-maker">韓国メーカー</span></td><td>注文を受けて製品を用意し、国際宅配で発送する（例：AWARD）</td><td>05, 07</td></tr>
+        <tr><td class="k"><span class="chip a-carrier">国際宅配業者</span></td><td>DHL・UPS・EMS・FedEx。輸送と日本での通関を行い、クリニックへ配達する</td><td>06, 07</td></tr>
+        <tr><td class="k"><span class="chip a-mhlw">地方厚生局</span></td><td>薬監証明（輸入確認）の申請を受け付けて確認する</td><td>06</td></tr>
+      </table>
+      <div class="note"><b>DHL・UPS・EMS・FedEx</b>：どれも国際宅配。韓国のメーカーから日本の戸口まで、輸送と通関をまとめて行う。EMS だけは郵便（韓国郵政 → 日本郵便）。</div>
+    </div>
+
+    <div class="stack">
+      <div class="panel">
+        <h3>対象外（この仕様では扱わないこと）</h3>
+        <ul class="plain">
+          <li>在庫の管理（受注のたびに発注する。在庫は持たない）</li>
+          <li>会計ソフトとの連携、請求書やメールの自動送信</li>
+          <li>薬機法上の判断（記録だけ行い、判断は専門家が行う）</li>
+          <li>患者の情報</li>
+        </ul>
+      </div>
+      <div class="panel check">
+        <h3><span class="chip" style="background:var(--warn-soft);color:var(--warn);margin-right:6px">要確認</span>この仕様で新しく置いた前提</h3>
+        <ul class="plain">
+          <li>発注は<b>入金確認の後</b>が原則か。既存の施設は入金前に発注してよいか（UC-05）</li>
+          <li>月締めの施設は<b>入金前でも配達してよい</b>か（BR-83）</li>
+          <li>月締めの対象は<b>受注日</b>で決めてよいか（発送日・配達日ではなく）</li>
+          <li>薬監が不要な製品はどれか（UC-06 を飛ばす条件）</li>
+          <li>AP 列「AWARD」の用途（現在は記録しない）</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer><span>元資料：spec/edit_migration.md、spec/design_sample/workflow.pdf</span><span>2026-11-27</span></footer>
+</div>
+</body>
+</html>

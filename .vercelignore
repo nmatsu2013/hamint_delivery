@@ -1,0 +1,19 @@
+# Local state and secrets
+.git
+.vercel
+.env*
+node_modules
+dist
+coverage
+
+# Development and reference material are not needed by the production runtime
+spec
+tests
+migration
+scripts
+*.pdf
+*.pptx
+*.xlsx
+*.docx
+*.swift
+*.log

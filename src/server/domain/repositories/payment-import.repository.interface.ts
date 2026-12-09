@@ -1,0 +1,2 @@
+import type { PaymentImportBatchEntity,PaymentImportRowEntity } from '../entities/payment-import.entity.js';
+export interface IPaymentImportRepository {saveBatch(batch:PaymentImportBatchEntity,actorId?:string):Promise<void>;findBatch(id:string):Promise<PaymentImportBatchEntity|null>;findRow(id:string):Promise<PaymentImportRowEntity|null>;updateRowMatch(id:string,input:{matchStatus:string;matchedCustomerId?:string|null;matchedInvoiceId?:string|null;appliedBy?:string}):Promise<void>;hasAppliedInvoice(batchId:string,invoiceId:string,excludeRowId:string):Promise<boolean>;}

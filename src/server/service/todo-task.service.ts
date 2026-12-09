@@ -1,0 +1,71 @@
+import { randomUUID } from 'node:crypto';
+import { isValidDateString, todayInTokyo } from '../config/date.js';
+import { NotFoundError, ValidationError } from '../domain/errors/domain.error.js';
+import type { Actor } from '../domain/entities/actor.entity.js';
+import type { CreateTodoTaskInput, TodoTaskEntity, TodoTaskListResult } from '../domain/entities/todo-task.entity.js';
+import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
+
+export class TodoTaskService {
+  constructor(private readonly uow: IUnitOfWork) {}
+
+  async list(): Promise<TodoTaskListResult> {
+    const businessDate = todayInTokyo();
+    return this.uow.run(async (repos) => {
+      await repos.todoTasks.sync(businessDate);
+      return { businessDate, items: await repos.todoTasks.list(businessDate) };
+    });
+  }
+
+  async regenerate(): Promise<TodoTaskListResult> {
+    const businessDate = todayInTokyo();
+    return this.uow.run(async (repos) => {
+      await repos.todoTasks.sync(businessDate, true);
+      return { businessDate, items: await repos.todoTasks.list(businessDate) };
+    });
+  }
+
+  async setCompleted(id: string, completed: boolean, actor: Actor): Promise<TodoTaskEntity> {
+    const task = await this.uow.run((repos) => repos.todoTasks.setCompleted(id, completed, actor.id), actor);
+    if (!task) throw new NotFoundError('TODO', id);
+    return task;
+  }
+
+  async create(input: CreateTodoTaskInput, actor: Actor): Promise<TodoTaskEntity> {
+    const title = input.title.trim();
+    if (!title) throw new ValidationError('やることを入力してください');
+    if (!isValidDateString(input.dueDate)) throw new ValidationError('期限日の形式が不正です');
+    const dueTime = input.dueTime?.trim() || '10:00';
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime)) throw new ValidationError('期限時刻の形式が不正です');
+    return this.uow.run(async (repos) => {
+      const order = input.salesOrderId
+        ? await repos.salesOrders.findById(input.salesOrderId)
+        : null;
+      if (input.salesOrderId && !order) throw new NotFoundError('受注', input.salesOrderId);
+      const id = randomUUID();
+      return repos.todoTasks.create({
+        id,
+        dedupeKey: `manual:${id}`,
+        ruleCode: 'manual_task',
+        process: input.process,
+        title,
+        detail: input.detail?.trim() || null,
+        dueDate: input.dueDate,
+        dueTime,
+        salesOrderId: order?.id ?? null,
+        purchaseOrderId: null,
+        importApplicationId: null,
+        shipmentId: null,
+        customerId: order?.customerId ?? null,
+        customerName: order?.customerName ?? null,
+        orderNo: order?.orderNo ?? null,
+        productSummary: order
+          ? order.lines.map((line) => `${line.productName ?? line.productCode ?? '製品'} ×${line.quantity}`).join('、')
+          : null,
+        requestedDate: order?.requestedDate ?? null,
+        status: 'open',
+        completionKind: null,
+        completedAt: null,
+      }, actor.id);
+    }, actor);
+  }
+}
