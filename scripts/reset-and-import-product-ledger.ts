@@ -97,6 +97,13 @@ async function main(): Promise<void> {
      returning id`,
   );
   const customerId = customer.rows[0]!.id;
+  await client.query(
+    `insert into customer_name_aliases
+       (customer_id, alias, alias_normalized, alias_kind, is_active)
+     values ($1, 'ルラ美容クリニック', 'ルラ美容クリニック', 'ja', true)
+     on conflict do nothing`,
+    [customerId],
+  );
   for (const [name, isDefault] of [['渋谷本院', true], ['大阪本院', false]] as const) {
     await client.query(
       `insert into customer_addresses

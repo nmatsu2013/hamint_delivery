@@ -95,6 +95,9 @@ export class PurchaseOrderService {
         throw new ValidationError('存在しない受注明細が含まれています');
       }
       for (const line of lines) {
+        if (line.orderLineType && line.orderLineType !== 'product') {
+          throw new BusinessRuleViolationError('送料・値引き明細は発注対象にできません');
+        }
         if (line.lineStatus !== SALES_ORDER_LINE_STATUS.RECEIVED) {
           throw new BusinessRuleViolationError(
             `受注明細 ${line.id} は「受付」ではないため発注できません`,

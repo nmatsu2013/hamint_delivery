@@ -35,6 +35,8 @@ const SALES_ORDER_ALIASES: Record<string, SalesOrderStatus> = {
   cancelled: '取消',
   受付: '受付',
   発注済: '発注済',
+  // 過去データでは明細状態の「輸送中」が親受注にも保存されていた。
+  輸送中: '輸入・輸送中',
   '輸入・輸送中': '輸入・輸送中',
   入荷済: '入荷済',
   出荷済: '出荷済',
@@ -62,11 +64,16 @@ const SALES_ORDER_LINE_ALIASES: Record<string, SalesOrderLineStatus> = {
 const PURCHASE_ORDER_ALIASES: Record<string, PurchaseOrderStatus> = {
   draft: '下書き',
   ordered: '発注済',
+  in_transit: '配達中',
+  delivering: '配達中',
   partially_received: '一部入荷',
   received: '入荷完了',
   cancelled: '取消',
   下書き: '下書き',
   発注済: '発注済',
+  輸送中: '配達中',
+  郵送中: '配達中',
+  配達中: '配達中',
   一部入荷: '一部入荷',
   入荷完了: '入荷完了',
   取消: '取消',
@@ -82,6 +89,7 @@ const IMPORT_APPLICATION_ALIASES: Record<string, ImportApplicationStatus> = {
   申請済: '申請済',
   確認中: '確認中',
   承認: '承認',
+  確認済: '承認',
   差戻し: '差戻し',
 };
 

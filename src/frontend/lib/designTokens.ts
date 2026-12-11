@@ -22,6 +22,7 @@ export const DESIGN_TOKENS = {
     取消: { bg: '#FDE8E8', fg: '#9B1C1C' },
     下書き: { bg: '#EAF0F5', fg: '#3F5068' },
     一部入荷: { bg: '#FFEFC7', fg: '#6E4700' },
+    配達中: { bg: '#E5F2FF', fg: '#215A8A' },
     入荷完了: { bg: '#DDF0E8', fg: '#1F6B57' },
     書類準備中: { bg: '#EAF0F5', fg: '#3F5068' },
     申請済: { bg: '#DDEBFA', fg: '#1F4E86' },
@@ -61,6 +62,7 @@ export const DESIGN_TOKENS = {
     '#EA580C', // 6: 出荷 (オレンジ)
     '#F43F5E', // 7: 納品 (コーラルピンク)
     '#EC4899', // 8: 入金 (ピンク)
+    '#C026D3', // 9: 完了工程 (紫)
   ],
   progressStepTextColors: [
     '#16A34A', // 1: 緑
@@ -71,6 +73,7 @@ export const DESIGN_TOKENS = {
     '#EA580C', // 6: オレンジ
     '#E11D48', // 7: コーラルピンク
     '#DB2777', // 8: ピンク
+    '#A21CAF', // 9: 紫
   ],
 };
 

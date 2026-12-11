@@ -15,6 +15,7 @@ import type {
   UpdateShipmentRecord,
 } from '../domain/entities/shipment.entity.js';
 import {
+  IMPORT_APPLICATION_STATUS,
   SALES_ORDER_LINE_STATUS,
   SHIPMENT_DIRECTION,
   SHIPMENT_STATUS,
@@ -66,6 +67,44 @@ async function findLinkedSalesOrderLineIds(
     (await repos.salesOrders.findLinesByOrderId(shipment.salesOrderId)).map((line) => line.id),
   );
   return ids.filter((id) => orderLineIds.has(id));
+}
+
+/**
+ * クリニックへの配達が完了している場合、上流の輸入確認・通関も完了済みである必要がある。
+ * 国内配送は受注明細から発注をたどり、国際輸送・直送は配送の発注を直接参照する。
+ */
+async function completeImportProcedureForDeliveredShipment(
+  repos: RepositoryContext,
+  shipment: ShipmentEntity,
+  deliveredDate: string,
+  actorId: string,
+): Promise<string[]> {
+  const salesOrderLineIds = await findLinkedSalesOrderLineIds(repos, shipment);
+  // 一部の限定的なリポジトリ実装（単体テスト等）が輸入工程を持たない場合は何もしない。
+  if (typeof repos.purchaseOrders?.findByOrderLineId !== 'function'
+    || typeof repos.importApplications?.findByPurchaseOrderId !== 'function'
+    || typeof repos.importApplications?.updateStatus !== 'function') {
+    return salesOrderLineIds;
+  }
+  const purchaseOrderIds = new Set<string>();
+  if (shipment.purchaseOrderId) purchaseOrderIds.add(shipment.purchaseOrderId);
+  for (const lineId of salesOrderLineIds) {
+    const purchaseOrder = await repos.purchaseOrders.findByOrderLineId(lineId);
+    if (purchaseOrder) purchaseOrderIds.add(purchaseOrder.id);
+  }
+  for (const purchaseOrderId of purchaseOrderIds) {
+    const application = await repos.importApplications.findByPurchaseOrderId(purchaseOrderId);
+    if (!application) continue;
+    await repos.importApplications.updateStatus(application.id, {
+      status: IMPORT_APPLICATION_STATUS.APPROVED,
+      confirmedDate: application.confirmedDate ?? deliveredDate,
+      mhlwStatus: '確認済（許可証受領）',
+      permitReturnedDate: application.permitReturnedDate ?? deliveredDate,
+      customsStatus: '通関済',
+      importPermitDate: application.importPermitDate ?? deliveredDate,
+    }, actorId);
+  }
+  return salesOrderLineIds;
 }
 
 export interface ShipmentListQuery {
@@ -519,17 +558,27 @@ export class ShipmentService {
       }
       await repos.shipments.markDelivered(id, deliveredDate, actor.id);
 
+      const linkedLineIds = await completeImportProcedureForDeliveredShipment(
+        repos,
+        shipment,
+        deliveredDate,
+        actor.id,
+      );
+
       if (shipment.direction === SHIPMENT_DIRECTION.DIRECT) {
-        const lineIds = await findLinkedSalesOrderLineIds(repos, shipment);
         await updateSalesOrderLinesStatus(
           repos,
-          lineIds,
+          linkedLineIds,
           SALES_ORDER_LINE_STATUS.SHIPPED,
           actor.id,
         );
       }
-      if (shipment.salesOrderId) {
-        await completeOrderIfPaidAndDelivered(repos, shipment.salesOrderId, actor.id);
+      const relatedOrderIds = new Set(
+        await repos.salesOrders.findOrderIdsByLineIds(linkedLineIds),
+      );
+      if (shipment.salesOrderId) relatedOrderIds.add(shipment.salesOrderId);
+      for (const salesOrderId of relatedOrderIds) {
+        await completeOrderIfPaidAndDelivered(repos, salesOrderId, actor.id);
       }
       return ensureFound(await repos.shipments.findById(id), '配送', id);
     }, actor);

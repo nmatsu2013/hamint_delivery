@@ -18,6 +18,7 @@ export interface IImportApplicationRepository {
   save(application: ImportApplicationEntity): Promise<void>;
   updateStatus(id: string, input: UpdateImportApplicationStatusInput, actorId?: string): Promise<void>;
   findApplicationType(id: string): Promise<{ id: string; typeName: string } | null>;
+  findApplicationTypeByCode(code: string): Promise<{ id: string; typeName: string } | null>;
   findFeeTypes(ids: string[]): Promise<Array<{ id: string; calculationMethod: 'fixed'|'rate'|'actual' }>>;
   updateTypeAndFees(
     id: string,

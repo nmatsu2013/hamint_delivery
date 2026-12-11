@@ -377,7 +377,12 @@ export class PgInvoiceRepository implements IInvoiceRepository {
   async updatePaymentStatus(id: string, status: PaymentStatus, changedOn: string, actorId?: string): Promise<void> {
     await this.db.query(
       `update invoices set payment_status = $2,
-         payment_notified_date = case when payment_notified_date is null and $2 <> 'unpaid' then $3 else payment_notified_date end,
+         payment_notified_date = case
+           when payment_notified_date is null
+             and $2 in ('notified', 'hold_info_required', 'hold_normal', 'paid')
+           then $3
+           else payment_notified_date
+         end,
          updated_by = $4 where id = $1`,
       [id, status, changedOn, actorId ?? null],
     );

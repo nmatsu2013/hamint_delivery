@@ -32,7 +32,11 @@ export class TodoTaskService {
 
   async create(input: CreateTodoTaskInput, actor: Actor): Promise<TodoTaskEntity> {
     const title = input.title.trim();
+    const taskKind = input.taskKind ?? 'message';
+    const messageSender = input.messageSender?.trim() || null;
+    const messageRecipient = input.messageRecipient?.trim() || null;
     if (!title) throw new ValidationError('やることを入力してください');
+    if (taskKind === 'message' && !messageSender) throw new ValidationError('伝言タスクの作成者を入力してください');
     if (!isValidDateString(input.dueDate)) throw new ValidationError('期限日の形式が不正です');
     const dueTime = input.dueTime?.trim() || '10:00';
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(dueTime)) throw new ValidationError('期限時刻の形式が不正です');
@@ -53,8 +57,11 @@ export class TodoTaskService {
         dedupeKey: `manual:${id}`,
         ruleCode: 'manual_task',
         process: input.process,
+        taskKind,
         title,
         detail: input.detail?.trim() || null,
+        messageSender,
+        messageRecipient,
         dueDate: input.dueDate,
         dueTime,
         salesOrderId: order?.id ?? null,

@@ -14,7 +14,7 @@ import { normalizeImportApplicationStatus } from '../domain/entities/status-mapp
 import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
 import { clampPageSize, parseOffset } from '../config/constants.js';
 import { dateStringToUtcDate, isValidDateString, todayInTokyo } from '../config/date.js';
-import { ensureFound } from './service-support.js';
+import { completeOrderIfPaidAndDelivered, ensureFound } from './service-support.js';
 
 export interface ImportApplicationListQuery {
   status?: string;
@@ -47,6 +47,9 @@ export class ImportApplicationService {
     if (input.carrierSubmittedDate && !isValidDateString(input.carrierSubmittedDate)) {
       throw new ValidationError('輸送業者へ薬監提出日の形式が不正です');
     }
+    if (input.carrierBookedDate && !isValidDateString(input.carrierBookedDate)) {
+      throw new ValidationError('輸送業者予約日の形式が不正です');
+    }
     return this.uow.run(async (repos) => {
       ensureFound(
         await repos.purchaseOrders.findById(input.purchaseOrderId),
@@ -62,6 +65,8 @@ export class ImportApplicationService {
         );
       }
       const applicationId = randomUUID();
+      const applicationType = await repos.importApplications.findApplicationTypeByCode('MEDICAL_PROFESSIONAL');
+      if (!applicationType) throw new BusinessRuleViolationError('医療従事者個人用の申請種別がありません');
       const documents = (
         input.documents ?? [
           { documentName: 'インボイス', submittedDate: input.appliedDate },
@@ -81,8 +86,8 @@ export class ImportApplicationService {
           dateStringToUtcDate(input.appliedDate ?? todayInTokyo()),
         ),
         purchaseOrderId: input.purchaseOrderId,
-        applicationType: input.applicationType ?? '輸入申請（種別は要確認）',
-        applicationTypeId: null,
+        applicationType: applicationType.typeName,
+        applicationTypeId: applicationType.id,
         appliedDate: input.appliedDate ?? null,
         status: input.appliedDate
           ? IMPORT_APPLICATION_STATUS.APPLIED
@@ -95,6 +100,7 @@ export class ImportApplicationService {
         declarationNo: null,
         mhlwApplicationNo: input.mhlwApplicationNo ?? null,
         carrierSubmittedDate: input.carrierSubmittedDate ?? null,
+        carrierBookedDate: input.carrierBookedDate ?? null,
         awbNo: input.awbNo?.trim() || null,
         mhlwStatus: input.appliedDate ? '申請済' : '申請準備中',
         permitReturnedDate: null,
@@ -136,6 +142,9 @@ export class ImportApplicationService {
     }
     if (input.carrierSubmittedDate && !isValidDateString(input.carrierSubmittedDate)) {
       throw new ValidationError('輸送業者へ薬監提出日の形式が不正です');
+    }
+    if (input.carrierBookedDate && !isValidDateString(input.carrierBookedDate)) {
+      throw new ValidationError('輸送業者予約日の形式が不正です');
     }
     return this.uow.run(async (repos) => {
       const current = ensureFound(await repos.importApplications.findById(id), '輸入申請', id);
@@ -220,7 +229,18 @@ export class ImportApplicationService {
         },
         actor.id,
       );
-      return ensureFound(await repos.importApplications.findById(id), '輸入申請', id);
+      const updated = ensureFound(await repos.importApplications.findById(id), '輸入申請', id);
+      if (updated.mhlwStatus === '確認済（許可証受領）' && updated.customsStatus === '通関済') {
+        const purchaseLines = await repos.purchaseOrders.findLinesByOrderId(updated.purchaseOrderId);
+        const salesOrderLineIds = purchaseLines
+          .map((line) => line.salesOrderLineId)
+          .filter((lineId): lineId is string => Boolean(lineId));
+        const salesOrderIds = await repos.salesOrders.findOrderIdsByLineIds(salesOrderLineIds);
+        for (const salesOrderId of new Set(salesOrderIds)) {
+          await completeOrderIfPaidAndDelivered(repos, salesOrderId, actor.id);
+        }
+      }
+      return updated;
     }, actor);
   }
 }

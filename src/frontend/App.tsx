@@ -11,7 +11,6 @@ import { OrderDetailPage } from './pages/OrderDetailPage';
 import { CreateSalesOrderPage } from './pages/CreateSalesOrderPage';
 import { PurchaseOrdersPage } from './pages/PurchaseOrdersPage';
 import { ImportsPage } from './pages/ImportsPage';
-import { InternationalShipmentsPage } from './pages/InternationalShipmentsPage';
 import { BillingPage } from './pages/BillingPage';
 import { MasterPage } from './pages/MasterPage';
 import { CustomerCreatePage, CustomerProfilePage, CustomersPage, DoctorProfilePage } from './pages/MedicalProfilesPage';
@@ -52,7 +51,6 @@ export default function App() {
         <Route path="/purchase-orders" element={<PurchaseOrdersPage />} />
         <Route path="/imports" element={<ImportsPage />} />
         <Route path="/warehouse" element={<Navigate to="/purchase-orders" replace />} />
-        <Route path="/shipments" element={<InternationalShipmentsPage />} />
         <Route path="/billing" element={<BillingPage />} />
         <Route path="/billing/import" element={<Navigate to="/billing" replace />} />
         <Route path="/traceability" element={<Navigate to="/orders" replace />} />

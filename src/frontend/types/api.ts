@@ -38,7 +38,8 @@ export interface SalesOrderLine {
   supplierCurrency?: string | null;
   listUnitPrice?: number | null;
   discountRate?: number | null;
-  priceSource?: 'customer_price' | 'discount_rate' | 'standard' | 'manual' | null;
+  priceSource?: 'customer_price' | 'discount_rate' | 'product_new_price' | 'standard' | 'manual' | 'adjustment' | null;
+  orderLineType?: 'product' | 'shipping' | 'discount';
   orderUnit: string | null;
   pieceQty: number | null;
   productNote: string | null;
@@ -66,6 +67,7 @@ export interface SalesOrderSummary {
   mainProductName: string;
   lineCount: number;
   paymentStatus: string;
+  statusNotes: Array<{ notedOn: string; content: string }>;
 }
 
 export interface SalesOrder {
@@ -180,6 +182,7 @@ export interface ImportApplication {
   declarationNo: string | null;
   mhlwApplicationNo: string | null;
   carrierSubmittedDate: string | null;
+  carrierBookedDate: string | null;
   awbNo: string | null;
   mhlwStatus: string;
   customsStatus: string;
@@ -318,7 +321,7 @@ export interface Invoice {
   amount: number;
   currency: string;
   status: string;
-  paymentStatus: 'unpaid' | 'hold_info_required' | 'hold_normal' | 'paid';
+  paymentStatus: 'unpaid' | 'notified' | 'hold_info_required' | 'hold_normal' | 'paid' | 'cancelled';
   paymentStatusLabel: string;
   isActive: boolean;
   lines: InvoiceLine[];
@@ -346,7 +349,7 @@ export interface InvoiceSummary {
   amount: number;
   currency: string;
   status: string;
-  paymentStatus: 'unpaid' | 'hold_info_required' | 'hold_normal' | 'paid';
+  paymentStatus: 'unpaid' | 'notified' | 'hold_info_required' | 'hold_normal' | 'paid' | 'cancelled';
   paymentStatusLabel: string;
   paidAmount: number;
   unpaidAmount: number;
@@ -481,7 +484,8 @@ export interface OrderProduct {
   unitPrice: number | null;
   listUnitPrice: number | null;
   discountRate: number | null;
-  priceSource: 'customer_price' | 'discount_rate' | 'standard' | null;
+  priceSource: 'customer_price' | 'discount_rate' | 'product_new_price' | 'standard' | 'adjustment' | null;
+  orderLineType: 'product' | 'shipping' | 'discount';
   selectable: boolean;
 }
 
@@ -523,6 +527,8 @@ export interface Product {
   specNote: string | null;
   usage: string | null;
   priorityClass: string | null;
+  orderLineType?: 'product' | 'shipping' | 'discount';
+  adjustmentUnitPrice?: number | null;
   packQty: number;
   unit: string;
   isLotManaged: boolean;
@@ -580,6 +586,7 @@ export interface CreateSalesOrderPayload {
     orderUnit?: string | null;
     pieceQty?: number | null;
     productNote?: string | null;
+    unitPrice?: number | null;
   }>;
 }
 

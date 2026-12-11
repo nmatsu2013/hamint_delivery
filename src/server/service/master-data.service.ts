@@ -94,7 +94,8 @@ export interface OrderProductItem {
   unitPrice: number | null;
   listUnitPrice: number | null;
   discountRate: number | null;
-  priceSource: 'customer_price' | 'discount_rate' | 'standard' | null;
+  priceSource: 'customer_price' | 'discount_rate' | 'product_new_price' | 'adjustment' | null;
+  orderLineType: 'product' | 'shipping' | 'discount';
   selectable: boolean;
 }
 
@@ -247,6 +248,17 @@ export class MasterDataService {
         });
       }
       await repos.customers.createWithHistoryAndAddress(customer, history, address, actor.id);
+      const normalizedName = normalizeName(customer.clinicName);
+      if (!(await repos.customers.findAliasByNormalized(normalizedName))) {
+        await repos.customers.saveAlias({
+          id: randomUUID(),
+          customerId,
+          alias: customer.clinicName,
+          aliasNormalized: normalizedName,
+          aliasKind: 'ja',
+          isActive: true,
+        }, actor.id);
+      }
       return customer;
     }, actor);
   }
@@ -307,6 +319,26 @@ export class MasterDataService {
           },
           actor,
         );
+        if (nextClinicName !== current.clinicName) {
+          const normalizedName = normalizeName(nextClinicName);
+          const existingAlias = await repos.customers.findAliasByNormalized(normalizedName);
+          if (existingAlias && existingAlias.customerId !== customerId) {
+            const owner = await repos.customers.findById(existingAlias.customerId);
+            throw new BusinessRuleViolationError(
+              `この名称は ${owner?.clinicName ?? '別の顧客'} にも登録されています`,
+            );
+          }
+          if (!existingAlias) {
+            await repos.customers.saveAlias({
+              id: randomUUID(),
+              customerId,
+              alias: nextClinicName,
+              aliasNormalized: normalizedName,
+              aliasKind: 'ja',
+              isActive: true,
+            }, actor.id);
+          }
+        }
       }
       return ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
     }, actor);
@@ -325,6 +357,10 @@ export class MasterDataService {
     this.assertPeriod(effectiveFrom, null);
     return this.uow.run(async (repos) => {
       ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      const existingDoctors = await repos.customers.listDoctors(customerId);
+      if (existingDoctors.length > 0) {
+        throw new BusinessRuleViolationError('担当医師は顧客ごとに1名だけ登録できます');
+      }
       const doctor: DoctorEntity = { id:randomUUID(), customerId, displayName:input.displayName,
         displayNameKana:input.displayNameKana??null,department:input.department??null,email:input.email??null,
         tel:input.tel??null,birthDate:input.birthDate??null,gender:input.gender??null,address:input.address??null,
@@ -902,6 +938,7 @@ export class MasterDataService {
         specNote: product.specNote,
         unit: product.unit,
         packQty: product.packQty,
+        orderLineType: product.orderLineType ?? 'product',
       };
       try {
         const resolved = await this.priceService.resolveDetailedWith(

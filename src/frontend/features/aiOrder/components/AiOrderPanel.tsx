@@ -24,7 +24,7 @@ const STATUS_LABEL: Record<AiOrderStatus, string> = {
 };
 
 const EXAMPLE_PROMPTS = [
-  'さくら美容クリニックへFiora thread Cog 360を50箱、MAIL受注で登録して',
+  'ルラ美容クリニックの渋谷本院へFiora thread Cog 360を50箱、MAIL受注で登録して',
   'みなと皮膚科の既定配送先にAce needle 34G 2mmを200個',
   '希望納期12月20日、備考は午前着',
 ];
@@ -294,7 +294,7 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
             placeholder={
               status === 'completed'
                 ? '登録が完了しました。新しい会話を開始してください。'
-                : '例：さくら美容クリニックへFiora thread Cog 360を50箱、MAIL受注で登録して'
+                : '例：ルラ美容クリニックの渋谷本院へFiora thread Cog 360を50箱、MAIL受注で登録して'
             }
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {

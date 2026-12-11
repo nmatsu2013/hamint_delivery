@@ -97,7 +97,7 @@ describe('SalesOrderService', () => {
     const service = new SalesOrderService({ repos, run: async (work) => work(repos) });
     const detail = await service.getFullDetail('order-1');
     expect(detail.progress.map((step)=>step.label)).toEqual([
-      '受注','請求','入金','発注','輸入確認・通関','配達',
+      '受注','請求','入金','発注','輸送業者予約','輸入確認・通関','配達',
     ]);
   });
 

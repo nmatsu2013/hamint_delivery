@@ -14,6 +14,9 @@ export interface ProductEntity {
   specNote: string | null;
   usage: string | null;
   priorityClass: string | null;
+  newPrice?: number | null;
+  orderLineType?: 'product' | 'shipping' | 'discount';
+  adjustmentUnitPrice?: number | null;
   packQty: number;
   unit: string;
   isLotManaged: boolean;

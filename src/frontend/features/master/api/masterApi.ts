@@ -94,5 +94,5 @@ export function resolvePrice(
 ) {
   const query = new URLSearchParams({ customerId, productId });
   if (date) query.set('date', date);
-  return api.get<{ unitPrice:number;listUnitPrice:number|null;discountRate:number|null;source:'customer_price'|'discount_rate'|'standard';targetDate:string }>(`/prices/resolve?${query.toString()}`, { signal });
+  return api.get<{ unitPrice:number;listUnitPrice:number|null;discountRate:number|null;source:'customer_price'|'discount_rate'|'product_new_price'|'adjustment';targetDate:string }>(`/prices/resolve?${query.toString()}`, { signal });
 }

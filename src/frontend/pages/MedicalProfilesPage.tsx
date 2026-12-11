@@ -252,7 +252,7 @@ export function CustomerCreatePage() {
     <main className="page medical-page">
       <nav className="profile-breadcrumb"><Link to="/customers">顧客・医師一覧</Link><span>/</span><span>顧客登録</span></nav>
       <h1 className="page-title">顧客を登録</h1>
-      <p className="page-description">顧客情報と最初の配送先を同じ画面で登録します。医師は登録後の顧客明細「医師」タブから追加できます。</p>
+      <p className="page-description">顧客情報と最初の配送先を同じ画面で登録します。医師は登録後の顧客明細から1名登録できます。</p>
       {error ? <ErrorView message={error} /> : null}
       <form onSubmit={submit}>
         <section className="card card-pad">
@@ -654,7 +654,6 @@ export function CustomerProfilePage() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState<string | null>(searchParams.get('created') === '1' ? '顧客を登録しました' : null);
   const [aliasSaving, setAliasSaving] = useState(false);
-  const [tab, setTab] = useState<'customer' | 'doctors'>('customer');
   const [editingCustomer, setEditingCustomer] = useState(false);
   const [editingBillingSettings, setEditingBillingSettings] = useState(false);
   const [billingSettingsForm, setBillingSettingsForm] = useState({
@@ -934,6 +933,7 @@ export function CustomerProfilePage() {
   if (!data) return null;
   const { customer, doctors, addresses, aliases } = data;
   const info = data.currentInformation ?? customer;
+  const doctor = doctors[0] ?? null;
 
   return (
     <main className="page medical-page compact-medical">
@@ -949,13 +949,7 @@ export function CustomerProfilePage() {
           <p>{customer.clinicNameKana}</p>
         </div>
       </div>
-      <div className="medical-tabs">
-        <button className={tab === 'customer' ? 'active' : ''} onClick={() => setTab('customer')}>顧客</button>
-        <button className={tab === 'doctors' ? 'active' : ''} onClick={() => setTab('doctors')}>医師 <span>{doctors.length}</span></button>
-      </div>
-
-      {tab === 'customer' ? (
-        <>
+      <>
           <section className="card compact-detail-card">
             <div className="card-header">
               <div><h2 className="card-title">顧客基本情報</h2></div>
@@ -1004,6 +998,40 @@ export function CustomerProfilePage() {
                   <tr><th>備考</th><td colSpan={3}>{customer.note ?? '—'}</td></tr>
                 </tbody></table>
               </div>
+            )}
+          </section>
+
+          <section className="card compact-detail-card">
+            <div className="card-header">
+              <div><h2 className="card-title">担当医師</h2></div>
+              {canEdit ? (
+                doctor ? (
+                  <div className="inline" style={{ gap: 8 }}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => openDoctorHistory(doctor)}>入力履歴</button>
+                    <button type="button" className="btn btn-primary btn-sm" onClick={() => openDoctorModal(doctor)}>編集</button>
+                  </div>
+                ) : (
+                  <button type="button" className="btn btn-primary btn-sm" onClick={() => openDoctorModal(null)}>＋ 医師を登録</button>
+                )
+              ) : null}
+            </div>
+            {doctor ? (
+              <div className="table-wrap">
+                <table className="detail-edit-table"><tbody>
+                  <tr><th>医師名</th><td>{doctor.displayName}</td><th>診療科</th><td>{doctor.department ?? '—'}</td></tr>
+                  <tr><th>フリガナ</th><td>{doctor.displayNameKana ?? '—'}</td><th>メール</th><td>{doctor.email ?? '—'}</td></tr>
+                  <tr><th>電話番号</th><td>{doctor.tel ?? '—'}</td><th>資格</th><td>{doctor.qualifications ?? '—'}</td></tr>
+                  <tr>
+                    <th>状態</th><td>{doctor.status}</td>
+                    <th>免許証</th><td>{doctor.images.some((image) => image.imageType === 'credential') ? '添付済' : '未添付'}</td>
+                  </tr>
+                </tbody></table>
+                <div className="inline" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
+                  <Link className="btn btn-secondary btn-sm" to={`/customers/${customer.id}/doctors/${doctor.id}`}>医師明細</Link>
+                </div>
+              </div>
+            ) : (
+              <p className="profile-muted">担当医師は未登録です。</p>
             )}
           </section>
 
@@ -1145,46 +1173,7 @@ export function CustomerProfilePage() {
               </form>
             ) : null}
           </section>
-        </>
-      ) : null}
-
-
-      {tab === 'doctors' ? (
-        <section className="card compact-detail-card">
-          <div className="card-header">
-            <div><h2 className="card-title">所属医師一覧</h2></div>
-            {canEdit ? <button type="button" className="btn btn-primary" onClick={() => openDoctorModal(null)}>＋ 医師を登録</button> : null}
-          </div>
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead><tr><th>医師名</th><th>診療科</th><th>電話番号</th><th>資格</th><th>状態</th><th>免許証</th><th /></tr></thead>
-              <tbody>
-                {doctors.map((doctor) => (
-                  <tr key={doctor.id}>
-                    <td><strong>{doctor.displayName}</strong><div className="subtle">{doctor.displayNameKana}</div></td>
-                    <td>{doctor.department ?? '—'}</td>
-                    <td>{doctor.tel ?? '—'}</td>
-                    <td>{doctor.qualifications ?? '—'}</td>
-                    <td>{doctor.status}</td>
-                    <td>{doctor.images.some((image) => image.imageType === 'credential') ? '添付済' : '未添付'}</td>
-                    <td>
-                      <div className="inline" style={{ gap: 6 }}>
-                        <Link className="btn btn-secondary btn-sm" to={`/customers/${customer.id}/doctors/${doctor.id}`}>明細</Link>
-                        {canEdit ? (
-                          <>
-                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openDoctorModal(doctor)}>編集</button>
-                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => openDoctorHistory(doctor)}>入力履歴</button>
-                          </>
-                        ) : null}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ) : null}
+      </>
 
       {addressModal ? (
         <div className="app-modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setAddressModal(null); }}>
@@ -1280,7 +1269,7 @@ export function DoctorProfilePage() {
   ];
   return (
     <main className="page medical-page compact-medical">
-      <button className="back-link" onClick={() => navigate(-1)}>← 医師一覧に戻る</button>
+      <button className="back-link" onClick={() => navigate(-1)}>← 顧客明細に戻る</button>
       <section className="card compact-detail-card">
         <div className="card-header">
           <div><h1>{doctor.department && `${doctor.department} `}{doctor.displayName}</h1><p>{doctor.displayNameKana}</p></div>

@@ -17,7 +17,8 @@ export interface SalesOrderLineEntity {
   supplierCurrency?: string | null;
   listUnitPrice?: number | null;
   discountRate?: number | null;
-  priceSource?: 'customer_price'|'discount_rate'|'standard'|'manual'|null;
+  priceSource?: 'customer_price'|'discount_rate'|'product_new_price'|'standard'|'manual'|'adjustment'|null;
+  orderLineType?: 'product' | 'shipping' | 'discount';
   currency: string;
   lineStatus: SalesOrderLineStatus;
   shippedQuantity: number;
@@ -69,6 +70,7 @@ export interface SalesOrderSummaryEntity {
   lineCount: number;
   paymentStatus: PaymentStatusLabel;
   salesRep: string | null;
+  statusNotes: Array<{ notedOn: string; content: string }>;
 }
 
 export interface CreateSalesOrderLineInput {
@@ -78,6 +80,8 @@ export interface CreateSalesOrderLineInput {
   /** 省略時は quantity × 製品の入数（packQty） */
   pieceQty?: number | null;
   productNote?: string | null;
+  /** 送料・値引き明細だけ、台帳の初期値を上書きできる。 */
+  unitPrice?: number | null;
 }
 
 export interface CreateSalesOrderInput {

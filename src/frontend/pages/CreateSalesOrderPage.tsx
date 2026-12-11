@@ -20,9 +20,11 @@ interface EditableLine {
   pieceQty: string;
   productNote: string;
   unitPrice: number | null;
+  adjustmentAmount: string;
   listUnitPrice: number | null;
   discountRate: number | null;
-  priceSource: 'customer_price' | 'discount_rate' | 'standard' | 'manual' | null;
+  priceSource: 'customer_price' | 'discount_rate' | 'product_new_price' | 'standard' | 'manual' | 'adjustment' | null;
+  orderLineType: 'product' | 'shipping' | 'discount';
   packQty: number | null;
   pricing: boolean;
 }
@@ -36,9 +38,11 @@ function newLine(): EditableLine {
     pieceQty: '',
     productNote: '',
     unitPrice: null,
+    adjustmentAmount: '',
     listUnitPrice: null,
     discountRate: null,
     priceSource: null,
+    orderLineType: 'product',
     packQty: null,
     pricing: false,
   };
@@ -53,9 +57,11 @@ function lineFromDraft(line: AiOrderLineDraft): EditableLine {
     pieceQty: line.pieceQty !== undefined && line.pieceQty !== null ? String(line.pieceQty) : '',
     productNote: line.productNote ?? '',
     unitPrice: line.unitPrice,
+    adjustmentAmount: '',
     listUnitPrice: null,
     discountRate: null,
     priceSource: null,
+    orderLineType: 'product',
     packQty: null,
     pricing: false,
   };
@@ -65,9 +71,11 @@ function priceSourceLabel(line: EditableLine): string {
   if (line.pricing) return '価格を確認中…';
   if (line.priceSource === 'customer_price') return `顧客別単価 ${formatCurrency(line.unitPrice ?? 0, 'JPY')}`;
   if (line.priceSource === 'discount_rate') {
-    return `年間数量割引 ${line.discountRate ?? 0}%適用（標準単価 ${formatCurrency(line.listUnitPrice ?? 0, 'JPY')} → ${formatCurrency(line.unitPrice ?? 0, 'JPY')}）`;
+    return `年間数量割引 ${line.discountRate ?? 0}%適用（製品新価格 ${formatCurrency(line.listUnitPrice ?? 0, 'JPY')} → ${formatCurrency(line.unitPrice ?? 0, 'JPY')}）`;
   }
+  if (line.priceSource === 'product_new_price') return `製品新価格 ${formatCurrency(line.unitPrice ?? 0, 'JPY')}`;
   if (line.priceSource === 'standard') return `標準単価 ${formatCurrency(line.unitPrice ?? 0, 'JPY')}`;
+  if (line.priceSource === 'adjustment') return line.orderLineType === 'discount' ? '値引き（手動変更可）' : '送料（手動変更可）';
   if (line.priceSource === 'manual') return '手動設定';
   return '—';
 }
@@ -150,6 +158,7 @@ export function CreateSalesOrderPage() {
       listUnitPrice: number | null;
       discountRate: number | null;
       priceSource: EditableLine['priceSource'];
+      orderLineType: EditableLine['orderLineType'];
     },
   ) => {
     const autoPiece = String(line.quantity * (product.packQty || 1));
@@ -167,9 +176,14 @@ export function CreateSalesOrderPage() {
       orderUnit: product.unit,
       packQty: product.packQty,
       unitPrice: product.unitPrice,
+      adjustmentAmount: product.orderLineType === 'product' || product.unitPrice === null
+        ? ''
+        : String(product.unitPrice),
       listUnitPrice: product.listUnitPrice,
       discountRate: product.discountRate,
       priceSource: product.priceSource,
+      orderLineType: product.orderLineType,
+      quantity: product.orderLineType === 'product' ? line.quantity : 1,
       pieceQty,
       pricing: false,
     });
@@ -181,9 +195,11 @@ export function CreateSalesOrderPage() {
         productId: '',
         orderUnit: null,
         unitPrice: null,
+        adjustmentAmount: '',
         listUnitPrice: null,
         discountRate: null,
         priceSource: null,
+        orderLineType: 'product',
         packQty: null,
         pricing: false,
       });
@@ -199,6 +215,7 @@ export function CreateSalesOrderPage() {
         listUnitPrice: null,
         discountRate: null,
         priceSource: null,
+        orderLineType: product.orderLineType ?? 'product',
       });
     } else {
       updateLine(line.key, { productId });
@@ -216,6 +233,7 @@ export function CreateSalesOrderPage() {
                 listUnitPrice: result.listUnitPrice,
                 discountRate: result.discountRate,
                 priceSource: result.source,
+                adjustmentAmount: result.source === 'adjustment' ? String(result.unitPrice) : entry.adjustmentAmount,
                 pricing: false,
               }
             : entry,
@@ -242,6 +260,7 @@ export function CreateSalesOrderPage() {
       listUnitPrice: selection.product.listUnitPrice,
       discountRate: selection.product.discountRate,
       priceSource: selection.product.priceSource,
+      orderLineType: selection.product.orderLineType,
     });
     setSearchLineKey(null);
     window.setTimeout(() => searchTriggerRef.current?.focus(), 0);
@@ -264,6 +283,7 @@ export function CreateSalesOrderPage() {
                     listUnitPrice: result.listUnitPrice,
                     discountRate: result.discountRate,
                     priceSource: result.source,
+                    adjustmentAmount: result.source === 'adjustment' ? String(result.unitPrice) : entry.adjustmentAmount,
                     pricing: false,
                   }
                 : entry,
@@ -297,6 +317,19 @@ export function CreateSalesOrderPage() {
       setError(new Error('数量は1以上の整数で入力してください'));
       return;
     }
+    const invalidAdjustment = payloadLines.find((line) => {
+      if (line.orderLineType === 'product') return false;
+      const amount = Number(line.adjustmentAmount.replace(/[,，]/g, '').trim());
+      return !Number.isFinite(amount)
+        || (line.orderLineType === 'discount' && amount > 0)
+        || (line.orderLineType === 'shipping' && amount < 0);
+    });
+    if (invalidAdjustment) {
+      setError(new Error(invalidAdjustment.orderLineType === 'discount'
+        ? '値引きは -100 のように0円以下で入力してください'
+        : '送料は0円以上で入力してください'));
+      return;
+    }
     createMutation.mutate({
       customerId,
       shipToId,
@@ -312,6 +345,9 @@ export function CreateSalesOrderPage() {
         orderUnit: line.orderUnit,
         pieceQty: line.pieceQty.trim() !== '' ? Number(line.pieceQty) : undefined,
         productNote: line.productNote || undefined,
+        unitPrice: line.orderLineType === 'product'
+          ? undefined
+          : Number(line.adjustmentAmount.replace(/[,，]/g, '').trim()),
       })),
     });
   };
@@ -326,7 +362,7 @@ export function CreateSalesOrderPage() {
       <PageHeader
         eyebrow="NEW SALES ORDER"
         title="新規受注登録"
-        description="顧客と製品を選ぶと、顧客別単価 → 標準単価の順で単価が自動入力されます。"
+        description="製品・送料・値引きを同じ明細で登録できます。値引きはマイナス金額で入力します。"
         showDate={false}
       />
 
@@ -497,6 +533,7 @@ export function CreateSalesOrderPage() {
                     <option value="">選択してください</option>
                     {products.map((product) => (
                       <option key={product.id} value={product.id}>
+                        {product.orderLineType === 'shipping' ? '[送料] ' : product.orderLineType === 'discount' ? '[値引き] ' : ''}
                         {product.productCode}：{product.productName}（{product.modelNo}）
                       </option>
                     ))}
@@ -520,11 +557,31 @@ export function CreateSalesOrderPage() {
                   min={1}
                   step={1}
                   value={line.quantity}
+                  disabled={line.orderLineType !== 'product'}
                   onChange={(event) =>
                     updateLine(line.key, { quantity: Number(event.target.value) })
                   }
                 />
               </div>
+              {line.orderLineType !== 'product' ? (
+                <div className="field">
+                  <label className="required">金額（円）</label>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={line.adjustmentAmount}
+                    onChange={(event) => updateLine(line.key, {
+                      adjustmentAmount: event.target.value,
+                      unitPrice: Number.isFinite(Number(event.target.value.replace(/[,，]/g, '').trim()))
+                        ? Number(event.target.value.replace(/[,，]/g, '').trim())
+                        : null,
+                      priceSource: 'adjustment',
+                    })}
+                    placeholder={line.orderLineType === 'discount' ? '例：-100' : '例：12000'}
+                  />
+                  <span className="field-hint">{line.orderLineType === 'discount' ? '値引きは -100 のように入力' : '送料は0円以上で入力'}</span>
+                </div>
+              ) : null}
               <div className="field">
                 <label>単位</label>
                 <OptionSelect

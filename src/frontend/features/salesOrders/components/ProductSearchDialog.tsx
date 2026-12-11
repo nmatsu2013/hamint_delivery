@@ -188,7 +188,7 @@ export function ProductSearchDialog({ open, customerId, customerName, date, onCl
                 <table className="data-table product-search-table">
                   <thead>
                     <tr>
-                      <th>製品コード</th><th>製品名</th><th>型番</th><th>規格</th>
+                      <th>種別</th><th>製品コード</th><th>製品名</th><th>型番</th><th>規格</th>
                       <th>単位</th><th>入数</th><th className="align-right">適用単価</th>
                       <th>年間割引</th><th />
                     </tr>
@@ -196,6 +196,7 @@ export function ProductSearchDialog({ open, customerId, customerName, date, onCl
                   <tbody>
                     {products.map((product) => (
                       <tr key={product.productId}>
+                        <td>{product.orderLineType === 'shipping' ? '送料' : product.orderLineType === 'discount' ? '値引き' : '製品'}</td>
                         <td className="mono">{product.productCode}</td>
                         <td><strong>{product.productName}</strong></td>
                         <td>{product.modelNo}</td>
@@ -244,8 +245,12 @@ function discountLabel(product: OrderProduct): string {
   if (!product.selectable) return '有効な価格がありません';
   if (product.priceSource === 'customer_price') return '個別単価優先';
   if (product.priceSource === 'discount_rate') {
-    return `年間割引 ${product.discountRate ?? 0}%（標準 ${product.listUnitPrice?.toLocaleString('ja-JP') ?? '—'}円）`;
+    return `年間割引 ${product.discountRate ?? 0}%（製品新価格 ${product.listUnitPrice?.toLocaleString('ja-JP') ?? '—'}円）`;
   }
+  if (product.priceSource === 'product_new_price') return '製品新価格';
   if (product.priceSource === 'standard') return '標準単価';
+  if (product.priceSource === 'adjustment') {
+    return product.orderLineType === 'discount' ? '値引き（変更可）' : '送料（変更可）';
+  }
   return '—';
 }

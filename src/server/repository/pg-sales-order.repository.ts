@@ -116,7 +116,8 @@ export interface LineRow {
   supplier_currency?: string | null;
   list_unit_price?: string | null;
   discount_rate?: string | null;
-  price_source?: 'customer_price'|'discount_rate'|'standard'|'manual'|null;
+  price_source?: 'customer_price'|'discount_rate'|'product_new_price'|'standard'|'manual'|'adjustment'|null;
+  order_line_type?: 'product' | 'shipping' | 'discount';
   currency: string;
   line_status: string;
   shipped_quantity: string | null;
@@ -144,6 +145,7 @@ function mapLine(row: LineRow): SalesOrderLineEntity {
     listUnitPrice: row.list_unit_price == null ? null : toNumber(row.list_unit_price),
     discountRate: row.discount_rate == null ? null : toNumber(row.discount_rate),
     priceSource: row.price_source ?? null,
+    orderLineType: row.order_line_type ?? 'product',
     currency: row.currency,
     lineStatus: normalizeSalesOrderLineStatus(row.line_status),
     shippedQuantity: toNumber(row.shipped_quantity),
@@ -329,12 +331,14 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
         main_product_name: string | null;
         line_count: string;
         total_count: string;
+        status_notes: Array<{ notedOn: string; content: string }> | null;
       }
     >(
       `select so.*, c.clinic_name, ca.ship_to_name,
               coalesce(l.quantity, 0) as quantity,
               l.main_product_name,
               coalesce(l.line_count, 0) as line_count,
+              coalesce(n.status_notes, '[]'::jsonb) as status_notes,
               count(*) over() as total_count,
               ${paymentStatusSql()} as payment_status
        from sales_orders so
@@ -348,6 +352,14 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
          join products p on p.id = sol.product_id
          where sol.sales_order_id = so.id and sol.is_active
        ) l on true
+       left join lateral (
+         select jsonb_agg(
+                  jsonb_build_object('notedOn', note.noted_on, 'content', note.content)
+                  order by note.noted_on desc, note.created_at desc
+                ) as status_notes
+         from order_status_notes note
+         where note.sales_order_id = so.id and note.is_active
+       ) n on true
        ${PAYMENT_LATERAL}
        where ${conditions.join(' and ')}
        order by so.order_date desc, so.order_no desc
@@ -372,6 +384,7 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       lineCount: toNumber(row.line_count),
       paymentStatus: mapPaymentStatus(row.payment_status),
       salesRep: row.sales_rep ?? null,
+      statusNotes: row.status_notes ?? [],
     }));
     return { items, total: toNumber(result.rows[0]?.total_count) };
   }
@@ -437,8 +450,9 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       await this.db.query(
         `insert into sales_order_lines
           (id, sales_order_id, product_id, quantity, unit_price, currency, line_status,
-           order_unit, piece_qty, product_note, stock_check_status, list_unit_price, discount_rate, price_source, is_active)
-         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,true)`,
+           order_unit, piece_qty, product_note, stock_check_status, list_unit_price, discount_rate,
+           price_source, order_line_type, is_active)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true)`,
         [
           line.id,
           order.id,
@@ -454,6 +468,7 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
           line.listUnitPrice ?? null,
           line.discountRate ?? null,
           line.priceSource ?? null,
+          line.orderLineType ?? 'product',
         ],
       );
     }

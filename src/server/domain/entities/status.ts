@@ -28,6 +28,7 @@ export type SalesOrderLineStatus = (typeof SALES_ORDER_LINE_STATUS)[keyof typeof
 export const PURCHASE_ORDER_STATUS = {
   DRAFT: '下書き',
   ORDERED: '発注済',
+  DELIVERING: '配達中',
   PARTIALLY_RECEIVED: '一部入荷',
   RECEIVED: '入荷完了',
   CANCELLED: '取消',
@@ -62,22 +63,28 @@ export type InvoiceStatus = (typeof INVOICE_STATUS)[keyof typeof INVOICE_STATUS]
 
 export const PAYMENT_STATUS = {
   UNPAID: 'unpaid',
+  NOTIFIED: 'notified',
   HOLD_INFO_REQUIRED: 'hold_info_required',
   HOLD_NORMAL: 'hold_normal',
   PAID: 'paid',
+  CANCELLED: 'cancelled',
 } as const;
 export type PaymentStatus = (typeof PAYMENT_STATUS)[keyof typeof PAYMENT_STATUS];
 export const PAYMENT_STATUS_LABEL: Record<PaymentStatus, string> = {
   unpaid: '未入金',
-  hold_info_required: '保留（追加情報が必要）',
-  hold_normal: '保留（通常）',
+  notified: 'Clinicからの振込通知受信',
+  hold_info_required: 'Payoneer保留（追加情報要求）',
+  hold_normal: 'Payoneer保留',
   paid: '入金済み',
+  cancelled: '取消',
 };
 export const PAYMENT_STATUS_TRANSITIONS: Record<PaymentStatus, readonly PaymentStatus[]> = {
-  unpaid: ['hold_info_required', 'hold_normal', 'paid'],
-  hold_info_required: ['hold_normal', 'paid'],
-  hold_normal: ['paid'],
+  unpaid: ['notified', 'hold_info_required', 'hold_normal', 'paid', 'cancelled'],
+  notified: ['hold_info_required', 'hold_normal', 'paid', 'cancelled'],
+  hold_info_required: ['hold_normal', 'paid', 'cancelled'],
+  hold_normal: ['hold_info_required', 'paid', 'cancelled'],
   paid: [],
+  cancelled: ['unpaid'],
 };
 export function canTransitionPaymentStatus(from: PaymentStatus, to: PaymentStatus): boolean {
   return from === to || PAYMENT_STATUS_TRANSITIONS[from].includes(to);

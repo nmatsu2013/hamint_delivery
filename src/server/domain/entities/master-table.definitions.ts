@@ -65,6 +65,7 @@ const TEXT_LABELS: Record<string, string> = {
   alternate_product_name_en: '英語表記（別）',
   revised_product_no: '製品番号（改定後）',
   annual_quantity_code: '年間数量の番号',
+  order_line_type: '受注明細種別',
   fee_type: '料金種別',
   type_code: '種別コード',
   type_name: '種別名',
@@ -189,6 +190,7 @@ const NUMERIC_LABELS: Record<string, string> = {
   pieces_per_unit: '本数',
   reference_price: '参考価格',
   ledger_source_row: '台帳行番号',
+  adjustment_unit_price: '受注時の初期金額',
 };
 
 const INTEGER_LABELS: Record<string, string> = {
@@ -510,6 +512,8 @@ const MASTER_TABLES: MasterTableDefinition[] = [
       'revised_product_no',
       'annual_quantity_code',
       'ledger_source_row',
+      'order_line_type',
+      'adjustment_unit_price',
       'pack_qty',
       'unit',
       'hs_code',

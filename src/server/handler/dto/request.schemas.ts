@@ -19,6 +19,7 @@ export const CreateSalesOrderSchema = z.object({
         orderUnit: z.string().nullable().optional(),
         pieceQty: z.number().int().min(0, '本数は0以上の整数である必要があります').nullable().optional(),
         productNote: z.string().nullable().optional(),
+        unitPrice: z.number().finite().nullable().optional(),
       }),
     )
     .min(1, { message: '明細を1件以上入力してください' }),
@@ -69,7 +70,7 @@ export const UpdatePurchaseOrderSchema = z.object({
   supplierId: z.string().uuid(),
   orderedDate: dateString,
   promisedDate: dateString.nullable(),
-  status: z.enum(['下書き', '発注済', '一部入荷', '入荷完了', '取消']),
+  status: z.enum(['下書き', '発注済', '配達中', '一部入荷', '入荷完了', '取消']),
   currency: z.string().regex(/^[A-Z]{3}$/, '通貨は3文字の英大文字で入力してください'),
   note: z.string().max(2000).nullable(),
   boxStatus: z.string().nullable(),
@@ -189,7 +190,7 @@ export const RecordPaymentSchema = z.object({
 });
 
 export const UpdatePaymentStatusSchema = z.object({
-  toStatus: z.enum(['unpaid','hold_info_required','hold_normal','paid']),
+  toStatus: z.enum(['unpaid','notified','hold_info_required','hold_normal','paid','cancelled']),
   changedOn: dateString.optional(),
   note: z.string().max(2000).optional(),
   correction: z.boolean().optional(),
@@ -308,6 +309,7 @@ export const CreateImportApplicationSchema = z.object({
   customsBroker: z.string().optional(),
   mhlwApplicationNo: z.string().optional(),
   carrierSubmittedDate: dateString.optional(),
+  carrierBookedDate: dateString.optional(),
   awbNo: z.string().trim().max(100).optional(),
   documents: z
     .array(
@@ -332,9 +334,9 @@ export const UpdateImportApplicationStatusSchema = z.object({
   note: z.string().optional(),
   customsBroker: z.string().optional(),
   importPermitDate: dateString.optional(),
-  declarationNo: z.string().optional(),
   mhlwApplicationNo: z.string().optional(),
   carrierSubmittedDate: dateString.optional(),
+  carrierBookedDate: dateString.optional(),
   awbNo: z.string().trim().max(100).optional(),
   taxableValue: z.number().min(0).optional(),
   dutyTotal: z.number().min(0).optional(),

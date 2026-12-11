@@ -126,7 +126,7 @@ export class SalesOrderService {
     return ensureFound(await this.uow.repos.salesOrders.findById(id), '受注', id);
   }
 
-  /** 受注明細画面用：関連する発注・輸入申請・配送・請求と8段階の進捗を返す。 */
+  /** 受注明細画面用：関連する発注・輸入申請・配送・請求と進捗を返す。 */
   async getFullDetail(id: string): Promise<SalesOrderFullDetail> {
     const repos = this.uow.repos;
     const order = await this.getDetail(id);
@@ -165,15 +165,18 @@ export class SalesOrderService {
       || order.paymentStatus==='入金済み'
       || invoicePaymentReached;
     const onHold=invoices.some((invoice)=>invoice.paymentStatus.startsWith('hold_'));
-    const procedureDone=importApplications.length>0&&importApplications.every((application)=>
-      application.mhlwStatus==='確認済（許可証受領）'&&application.customsStatus==='通関済');
     const delivered=shipments.find((shipment)=>shipment.deliveredDate!==null);
+    // 最終配達が完了していれば、業務上その前段の輸入確認・通関も完了済みとして扱う。
+    // 配送済みなのに途中工程だけ未完了になる表示上の逆転を防ぐ。
+    const procedureDone=Boolean(delivered)||(importApplications.length>0&&importApplications.every((application)=>
+      application.mhlwStatus==='確認済（許可証受領）'&&application.customsStatus==='通関済'));
     const progress:ProgressStep[]=[
       {key:'order',label:'受注',completed:true,completedAt:order.orderDate},
       {key:'billing',label:'請求',completed:(monthly&&!hasInvoice)||order.paymentStatus!=='未請求'||invoices.some((invoice)=>invoice.sentDate!==null),completedAt:invoices.find((invoice)=>invoice.sentDate)?.sentDate??null,skipped:monthly&&!hasInvoice},
       {key:'payment',label:onHold?'入金（保留）':'入金',completed:(monthly&&!hasInvoice)||paymentReached,completedAt:invoices.find((invoice)=>invoice.paymentNotifiedDate)?.paymentNotifiedDate??invoices.flatMap((invoice)=>invoice.payments).sort((a,b)=>b.paidDate.localeCompare(a.paidDate))[0]?.paidDate??null,skipped:monthly&&!hasInvoice},
       {key:'purchase',label:'発注',completed:purchaseOrders.some((po)=>po.status!=='下書き'),completedAt:purchaseOrders.find((po)=>po.status!=='下書き')?.orderedDate??null},
-      {key:'import',label:'輸入確認・通関',completed:procedureDone,completedAt:importApplications.find((application)=>application.importPermitDate)?.importPermitDate??null},
+      {key:'carrier_booking',label:'輸送業者予約',completed:importApplications.some((application)=>application.carrierBookedDate!==null)||shipments.some((shipment)=>shipment.carrierBookedDate!==null),completedAt:importApplications.find((application)=>application.carrierBookedDate)?.carrierBookedDate??shipments.find((shipment)=>shipment.carrierBookedDate)?.carrierBookedDate??null},
+      {key:'import',label:'輸入確認・通関',completed:procedureDone,completedAt:importApplications.find((application)=>application.importPermitDate)?.importPermitDate??delivered?.deliveredDate??null},
       {key:'delivery',label:'配達',completed:Boolean(delivered),completedAt:delivered?.deliveredDate??null},
     ];
 
@@ -302,6 +305,23 @@ export class SalesOrderService {
         inputLine.productId,
         today,
       );
+      const orderLineType = product.orderLineType ?? 'product';
+      let unitPrice = resolvedPrice.unitPrice;
+      if (orderLineType !== 'product' && inputLine.unitPrice !== undefined && inputLine.unitPrice !== null) {
+        if (!Number.isFinite(inputLine.unitPrice)) {
+          throw new ValidationError('送料・値引きの金額が不正です');
+        }
+        unitPrice = inputLine.unitPrice;
+      }
+      if (orderLineType === 'discount' && unitPrice > 0) {
+        throw new ValidationError('値引きは0円以下で入力してください');
+      }
+      if (orderLineType === 'shipping' && unitPrice < 0) {
+        throw new ValidationError('送料は0円以上で入力してください');
+      }
+      if (orderLineType !== 'product' && inputLine.quantity !== 1) {
+        throw new ValidationError('送料・値引きの数量は1で登録してください');
+      }
       // 単位は画面で未指定でも製品マスタの単位で補完する（画面だけに依存しない）。
       const orderUnit = await normalizeOptionValue(
         repos,
@@ -309,7 +329,9 @@ export class SalesOrderService {
         inputLine.orderUnit ?? product.unit,
         '単位',
       );
-      const pieceQty =
+      const pieceQty = orderLineType !== 'product'
+        ? 0
+        :
         inputLine.pieceQty !== undefined && inputLine.pieceQty !== null
           ? inputLine.pieceQty
           : inputLine.quantity * (product.packQty ?? 1);
@@ -323,12 +345,15 @@ export class SalesOrderService {
         specNote: product.specNote,
         supplierId: product.supplierId,
         quantity: inputLine.quantity,
-        unitPrice: resolvedPrice.unitPrice,
+        unitPrice,
         listUnitPrice: resolvedPrice.listUnitPrice,
         discountRate: resolvedPrice.discountRate,
-        priceSource: resolvedPrice.source,
+        priceSource: orderLineType === 'product' ? resolvedPrice.source : 'adjustment',
+        orderLineType,
         currency: 'JPY',
-        lineStatus: SALES_ORDER_LINE_STATUS.RECEIVED,
+        lineStatus: orderLineType === 'product'
+          ? SALES_ORDER_LINE_STATUS.RECEIVED
+          : SALES_ORDER_LINE_STATUS.COMPLETED,
         shippedQuantity: 0,
         orderUnit: orderUnit ?? null,
         pieceQty,
@@ -338,6 +363,10 @@ export class SalesOrderService {
       });
     }
 
+    const totalAmount = calculateTotalAmount(lines);
+    if (totalAmount < 0) {
+      throw new ValidationError('値引き後の合計金額は0円以上にしてください');
+    }
     const order: SalesOrderEntity = {
       id: orderId,
       orderNo: await repos.salesOrders.generateOrderNo(todayAsUtcDate()),
@@ -348,7 +377,7 @@ export class SalesOrderService {
       shipToName: shipTo.shipToName,
       requestedDate: input.requestedDate ?? null,
       status: '受付',
-      totalAmount: calculateTotalAmount(lines),
+      totalAmount,
       currency: 'JPY',
       note: input.note ?? null,
       salesRep: salesRep ?? null,

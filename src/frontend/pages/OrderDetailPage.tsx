@@ -29,6 +29,8 @@ function priceSourceText(source: string | null | undefined): string {
       return '顧客別単価を適用（年間数量割引は重複適用なし）';
     case 'discount_rate':
       return '年間数量割引を適用';
+    case 'product_new_price':
+      return '製品新価格';
     case 'standard':
       return '標準単価';
     case 'manual':
@@ -680,67 +682,6 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                         </td>
                         <td className="align-right">
                           {formatNumber(application.documents.length)}件
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="card">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">出荷・配送</h2>
-                <p className="card-subtitle">配送業者と追跡番号の記録</p>
-              </div>
-              <Link className="btn btn-secondary btn-sm" to={`/shipments?orderId=${order.id}`}>
-                出荷を登録
-              </Link>
-            </div>
-            {detail.shipments.length === 0 ? (
-              <div className="empty-state">配送はまだありません</div>
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>区分</th>
-                      <th>出荷番号</th>
-                      <th>状態</th>
-                      <th>発送日</th>
-                      <th>納品日</th>
-                      <th>配送業者</th>
-                      <th>追跡番号</th>
-                      <th>製品 / 数量</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.shipments.map((shipment) => (
-                      <tr key={shipment.id}>
-                        <td>
-                          {shipment.direction === 'domestic'
-                            ? '国内配送'
-                            : shipment.direction === 'direct'
-                              ? '直送（国際宅配）'
-                              : '国際輸送'}
-                        </td>
-                        <td className="mono">{shipment.shipmentNo}</td>
-                        <td>
-                          <StatusPill status={shipment.status} />
-                        </td>
-                        <td className="nowrap">{formatDate(shipment.shippedDate)}</td>
-                        <td className="nowrap">{formatDate(shipment.deliveredDate)}</td>
-                        <td>{shipment.carrier ?? '—'}</td>
-                        <td className="mono">{shipment.trackingNo ?? '—'}</td>
-                        <td>
-                          {shipment.lines.map((line) => (
-                            <div key={line.id} className="subtle">
-                              {line.productName ?? '—'} ×{' '}
-                              {formatNumber(line.quantity)}
-                            </div>
-                          ))}
                         </td>
                       </tr>
                     ))}

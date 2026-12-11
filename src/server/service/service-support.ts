@@ -35,9 +35,41 @@ export async function syncSalesOrderStatus(
   actorId?: string,
 ): Promise<string> {
   const lines = await repos.salesOrders.findLinesByOrderId(salesOrderId);
-  const status = deriveSalesOrderStatus(lines.map((line) => line.lineStatus));
+  let status = deriveSalesOrderStatus(lines.map((line) => line.lineStatus));
+  // 明細が配送完了でも、関連する輸入確認・通関が未完了なら親受注を完了にしない。
+  if (status === SALES_ORDER_STATUS.COMPLETED && !(await isImportProcedureComplete(repos, lines))) {
+    status = SALES_ORDER_STATUS.IN_TRANSIT;
+  }
   await repos.salesOrders.updateStatus(salesOrderId, status, actorId);
   return status;
+}
+
+/** 発注が無ければ輸入工程は不要。発注があれば全件の許可証受領・通関済を必須とする。 */
+async function isImportProcedureComplete(
+  repos: RepositoryContext,
+  lines: ReadonlyArray<{ id: string }>,
+): Promise<boolean> {
+  if (typeof repos.purchaseOrders?.findByOrderLineId !== 'function'
+    || typeof repos.importApplications?.findByPurchaseOrderId !== 'function') {
+    return true;
+  }
+  const purchaseOrders: Array<{ id: string }> = [];
+  for (const line of lines) {
+    const purchaseOrder = await repos.purchaseOrders.findByOrderLineId(line.id);
+    if (purchaseOrder && !purchaseOrders.some((item) => item.id === purchaseOrder.id)) {
+      purchaseOrders.push(purchaseOrder);
+    }
+  }
+  if (purchaseOrders.length === 0) return true;
+  for (const purchaseOrder of purchaseOrders) {
+    const application = await repos.importApplications.findByPurchaseOrderId(purchaseOrder.id);
+    if (!application
+      || application.mhlwStatus !== '確認済（許可証受領）'
+      || application.customsStatus !== '通関済') {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -130,6 +162,10 @@ export async function completeOrderIfPaidAndDelivered(
   const lines = await repos.salesOrders.findLinesByOrderId(salesOrderId);
   const statuses = lines.map((line) => line.lineStatus);
   if (!areAllLinesAtLeast(statuses, SALES_ORDER_LINE_STATUS.SHIPPED)) {
+    return false;
+  }
+  if (!(await isImportProcedureComplete(repos, lines))) {
+    await repos.salesOrders.updateStatus(salesOrderId, SALES_ORDER_STATUS.IN_TRANSIT, actorId);
     return false;
   }
   if (areAllLinesAtLeast(statuses, SALES_ORDER_LINE_STATUS.COMPLETED)) {

@@ -23,6 +23,17 @@ import { formatCurrency, formatDate, formatNumber, todayInputValue } from '../li
 import { downloadCsv, required, type CsvRow } from '../lib/csv';
 import type { InvoiceSummary } from '../types/api';
 
+type PaymentStatus = 'unpaid' | 'notified' | 'hold_info_required' | 'hold_normal' | 'paid' | 'cancelled';
+
+const PAYMENT_STATUS_OPTIONS: Array<{ value: PaymentStatus; label: string }> = [
+  { value: 'unpaid', label: '未入金' },
+  { value: 'notified', label: 'Clinicからの振込通知受信' },
+  { value: 'hold_normal', label: 'Payoneer保留状態' },
+  { value: 'hold_info_required', label: 'Payoneer保留状態（追加情報要求）' },
+  { value: 'paid', label: '入金済' },
+  { value: 'cancelled', label: '取消' },
+];
+
 export function BillingPage() {
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
@@ -40,10 +51,14 @@ export function BillingPage() {
   const [error, setError] = useState<unknown>(null);
 
   // 絞り込みステート
-  const [filterOrderNo, setFilterOrderNo] = useState('');
+  const [filterCustomerName, setFilterCustomerName] = useState('');
   const [filterType, setFilterType] = useState<'' | 'per_order' | 'monthly'>('');
   const [filterMonth, setFilterMonth] = useState('');
   const [filterUnsent, setFilterUnsent] = useState(false);
+
+  // 受注一覧の絞り込みステート
+  const [filterUnbilledOrders, setFilterUnbilledOrders] = useState(false);
+  const [excludeMonthlyCustomers, setExcludeMonthlyCustomers] = useState(false);
 
   // 月締め請求作成ステート
   const [monthlyCustomerId, setMonthlyCustomerId] = useState('');
@@ -62,7 +77,7 @@ export function BillingPage() {
   const [sendingDueDate, setSendingDueDate] = useState('');
   const [sendingPaidDate, setSendingPaidDate] = useState(todayInputValue());
   const [sendingPaidAmount, setSendingPaidAmount] = useState('');
-  const [sendingPaymentStatus, setSendingPaymentStatus] = useState<'unpaid' | 'hold_normal' | 'paid'>('unpaid');
+  const [sendingPaymentStatus, setSendingPaymentStatus] = useState<PaymentStatus>('unpaid');
   const [sendingError, setSendingError] = useState<unknown>(null);
   const [deletingInvoice, setDeletingInvoice] = useState<InvoiceSummary | null>(null);
   const [historyInvoiceId, setHistoryInvoiceId] = useState('');
@@ -77,19 +92,29 @@ export function BillingPage() {
       }),
   });
   const invoices = (invoicesQuery.data?.items ?? []).filter(
-    (invoice) => !filterOrderNo || invoice.orderNos.includes(filterOrderNo),
+    (invoice) =>
+      !filterCustomerName.trim()
+      || invoice.customerName.toLocaleLowerCase().includes(filterCustomerName.trim().toLocaleLowerCase()),
   );
   const ordersForBillingQuery = useQuery({
     queryKey: ['sales-orders', 'for-billing'],
     queryFn: () => getSalesOrders({ limit: 200 }),
   });
-  const billingOrders = (ordersForBillingQuery.data?.items ?? []).filter(
-    (order) => order.status !== '取消',
-  );
   const customersQuery = useQuery({
     queryKey: ['customers'],
     queryFn: getCustomers,
   });
+  const monthlyCustomerIds = new Set(
+    (customersQuery.data?.items ?? [])
+      .filter((customer) => customer.billingCycle === 'monthly')
+      .map((customer) => customer.id),
+  );
+  const billingOrders = (ordersForBillingQuery.data?.items ?? []).filter(
+    (order) =>
+      order.status !== '取消'
+      && (!filterUnbilledOrders || order.paymentStatus === '未請求')
+      && (!excludeMonthlyCustomers || !monthlyCustomerIds.has(order.customerId)),
+  );
   const monthlyCustomers = (customersQuery.data?.items ?? []).filter(
     (c) => c.billingCycle === 'monthly',
   );
@@ -98,6 +123,11 @@ export function BillingPage() {
     queryKey: ['invoice', selectedInvoiceId],
     queryFn: () => getInvoice(selectedInvoiceId),
     enabled: Boolean(selectedInvoiceId),
+  });
+  const editingInvoiceQuery = useQuery({
+    queryKey: ['invoice', editingSendingId],
+    queryFn: () => getInvoice(editingSendingId as string),
+    enabled: Boolean(editingSendingId),
   });
   const amountHistoryQuery = useQuery({
     queryKey: ['invoice-amount-history', historyInvoiceId],
@@ -279,7 +309,7 @@ export function BillingPage() {
     setSendingDueDate(inv.dueDate ?? '');
     setSendingPaidDate(todayInputValue());
     setSendingPaidAmount('');
-    setSendingPaymentStatus(inv.paymentStatus === 'paid' ? 'paid' : inv.paymentStatus.startsWith('hold_') ? 'hold_normal' : 'unpaid');
+    setSendingPaymentStatus(inv.paymentStatus);
     setMessage(null);
     setError(null);
     setSendingError(null);
@@ -342,7 +372,25 @@ export function BillingPage() {
             <h2 className="card-title">受注一覧</h2>
             <p>請求を作成する受注を選択してください</p>
           </div>
-          <span>{formatNumber(billingOrders.length)}件</span>
+          <div className="billing-orders-filters">
+            <label>
+              <input
+                type="checkbox"
+                checked={filterUnbilledOrders}
+                onChange={(event) => setFilterUnbilledOrders(event.target.checked)}
+              />
+              未請求
+            </label>
+            <label>
+              <input
+                type="checkbox"
+                checked={excludeMonthlyCustomers}
+                onChange={(event) => setExcludeMonthlyCustomers(event.target.checked)}
+              />
+              月締め請求顧客を除く
+            </label>
+            <span className="billing-orders-count">{formatNumber(billingOrders.length)}件</span>
+          </div>
         </div>
         {ordersForBillingQuery.isLoading ? <LoadingState /> : null}
         {ordersForBillingQuery.isError ? <div className="card-pad"><ErrorAlert error={ordersForBillingQuery.error} /></div> : null}
@@ -442,13 +490,13 @@ export function BillingPage() {
             <h2 className="card-title">請求一覧</h2>
             <div className="billing-inline-search" aria-label="請求一覧の検索条件">
               <label>
-                <span>受注</span>
-                <select value={filterOrderNo} onChange={(event) => setFilterOrderNo(event.target.value)}>
-                  <option value="">すべて</option>
-                  {billingOrders.map((order) => (
-                    <option key={order.id} value={order.orderNo}>{order.orderNo}：{order.customerName}</option>
-                  ))}
-                </select>
+                <span>顧客名</span>
+                <input
+                  type="text"
+                  value={filterCustomerName}
+                  onChange={(event) => setFilterCustomerName(event.target.value)}
+                  placeholder="顧客名を入力"
+                />
               </label>
               <label>
                 <span>対象月</span>
@@ -473,8 +521,8 @@ export function BillingPage() {
                 <button
                   type="button"
                   className="list-filter-reset"
-                  disabled={!filterOrderNo && !filterType && !filterMonth && !filterUnsent}
-                  onClick={() => { setFilterOrderNo(''); setFilterType(''); setFilterMonth(''); setFilterUnsent(false); }}
+                  disabled={!filterCustomerName && !filterType && !filterMonth && !filterUnsent}
+                  onClick={() => { setFilterCustomerName(''); setFilterType(''); setFilterMonth(''); setFilterUnsent(false); }}
                 >
                   ↻ リセット
                 </button>
@@ -493,7 +541,7 @@ export function BillingPage() {
           {invoicesQuery.data ? (
             invoices.length === 0 ? (
               <div className="empty-state">
-                {filterOrderNo || filterType || filterMonth || filterUnsent
+                {filterCustomerName || filterType || filterMonth || filterUnsent
                   ? '検索条件に一致する請求はありません'
                   : '請求はまだありません'}
               </div>
@@ -509,10 +557,10 @@ export function BillingPage() {
                       <th>請求日</th>
                       <th>送付日</th>
                       <th>送付方法</th>
-                      <th>アラート日</th>
                       <th>支払期限</th>
                       <th>入金通知日</th>
                       <th>状態</th>
+                      <th>入金状態</th>
                       <th className="align-right">請求金額</th>
                       <th className="align-right">入金済</th>
                       <th className="align-right">未入金</th>
@@ -557,14 +605,12 @@ export function BillingPage() {
                           <td className="nowrap">{formatDate(invoice.invoiceDate)}</td>
                           <td className="nowrap">{formatDate(invoice.sentDate)}</td>
                           <td>{invoice.sendMethod ?? '—'}</td>
-                          <td className="nowrap" style={overdueAlert ? { color: '#b91c1c', fontWeight: 700 } : undefined}>
-                            {formatDate(invoice.paymentAlertDate)}
-                          </td>
                           <td className="nowrap">{formatDate(invoice.dueDate)}</td>
                           <td className="nowrap">{formatDate(invoice.paymentNotifiedDate)}</td>
                           <td>
                             <StatusPill status={invoice.status} />
                           </td>
+                          <td className="nowrap">{invoice.paymentStatusLabel}</td>
                           <td className="align-right amount">
                             {formatCurrency(invoice.amount, invoice.currency)}
                           </td>
@@ -748,24 +794,43 @@ export function BillingPage() {
                       placeholder="0"
                     />
                   </div>
-                  <fieldset className="billing-payment-status-field span-2">
-                    <legend>入金状態</legend>
-                    <div className="billing-payment-status-options">
-                      <label className={sendingPaymentStatus === 'paid' ? 'active' : ''}>
-                        <input type="radio" name="sendingPaymentStatus" value="paid" checked={sendingPaymentStatus === 'paid'} onChange={() => setSendingPaymentStatus('paid')} />
-                        入金済み
-                      </label>
-                      <label className={sendingPaymentStatus === 'hold_normal' ? 'active' : ''}>
-                        <input type="radio" name="sendingPaymentStatus" value="hold_normal" checked={sendingPaymentStatus === 'hold_normal'} onChange={() => setSendingPaymentStatus('hold_normal')} />
-                        入金保留
-                      </label>
-                      <label className={sendingPaymentStatus === 'unpaid' ? 'active' : ''}>
-                        <input type="radio" name="sendingPaymentStatus" value="unpaid" checked={sendingPaymentStatus === 'unpaid'} onChange={() => setSendingPaymentStatus('unpaid')} />
-                        未入金
-                      </label>
-                    </div>
-                  </fieldset>
+                  <div className="field span-2">
+                    <label htmlFor="sendingPaymentStatus">入金状態</label>
+                    <select
+                      id="sendingPaymentStatus"
+                      value={sendingPaymentStatus}
+                      onChange={(event) => setSendingPaymentStatus(event.target.value as PaymentStatus)}
+                    >
+                      {PAYMENT_STATUS_OPTIONS.map((option) => (
+                        <option key={option.value} value={option.value}>{option.label}</option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
+              </section>
+              <section className="billing-sending-section">
+                <h3>入金履歴</h3>
+                {editingInvoiceQuery.isLoading ? <LoadingState /> : null}
+                {editingInvoiceQuery.isError ? <ErrorAlert error={editingInvoiceQuery.error} /> : null}
+                {editingInvoiceQuery.data ? (
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead><tr><th>入金日</th><th className="align-right">入金額</th><th>入金方法</th><th className="align-right">手数料</th></tr></thead>
+                      <tbody>
+                        {editingInvoiceQuery.data.payments.length === 0 ? (
+                          <tr><td colSpan={4} className="subtle">入金履歴はありません</td></tr>
+                        ) : editingInvoiceQuery.data.payments.map((payment) => (
+                          <tr key={payment.id}>
+                            <td>{formatDate(payment.paidDate)}</td>
+                            <td className="align-right amount">{formatCurrency(payment.paidAmount, payment.currency)}</td>
+                            <td>{payment.method ?? '—'}</td>
+                            <td className="align-right">{payment.fee ? formatCurrency(payment.fee, payment.currency) : '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : null}
               </section>
             </div>
             <div className="app-modal-actions billing-sending-actions">

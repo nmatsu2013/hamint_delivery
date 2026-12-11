@@ -40,6 +40,7 @@ export interface ImportApplicationEntity {
   declarationNo: string | null;
   mhlwApplicationNo: string | null;
   carrierSubmittedDate: string | null;
+  carrierBookedDate: string | null;
   awbNo: string | null;
   mhlwStatus: string;
   permitReturnedDate: string | null;
@@ -68,6 +69,7 @@ export interface CreateImportApplicationInput {
   customsBroker?: string;
   mhlwApplicationNo?: string;
   carrierSubmittedDate?: string;
+  carrierBookedDate?: string;
   awbNo?: string;
   documents?: Array<{ documentName: string; filePath?: string; submittedDate?: string }>;
 }
@@ -87,6 +89,7 @@ export interface UpdateImportApplicationStatusInput {
   declarationNo?: string;
   mhlwApplicationNo?: string;
   carrierSubmittedDate?: string;
+  carrierBookedDate?: string;
   awbNo?: string;
   taxableValue?: number;
   dutyTotal?: number;

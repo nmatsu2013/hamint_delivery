@@ -28,6 +28,7 @@ interface ApplicationRow {
   declaration_no: string | null;
   mhlw_application_no: string | null;
   carrier_submitted_date: string | null;
+  carrier_booked_date: string | null;
   awb_no: string | null;
   mhlw_status: string | null;
   permit_returned_date: string | null;
@@ -105,6 +106,7 @@ function mapApplication(
     declarationNo: row.declaration_no,
     mhlwApplicationNo: row.mhlw_application_no,
     carrierSubmittedDate: row.carrier_submitted_date,
+    carrierBookedDate: row.carrier_booked_date,
     awbNo: row.awb_no,
     mhlwStatus: row.mhlw_status ?? '申請準備中',
     permitReturnedDate: row.permit_returned_date,
@@ -201,10 +203,10 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
       `insert into import_applications
         (id, application_no, purchase_order_id, application_type, applied_date, status,
          confirmed_date, assignee_id, note, customs_broker, import_permit_date, declaration_no,
-         mhlw_application_no, carrier_submitted_date, awb_no, mhlw_status, permit_returned_date, mhlw_note, customs_status, customs_note,
+         mhlw_application_no, carrier_submitted_date, carrier_booked_date, awb_no, mhlw_status, permit_returned_date, mhlw_note, customs_status, customs_note,
          taxable_value, duty_total, import_consumption_tax, customs_fee, other_costs,
          currency, is_active)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,true)`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,true)`,
       [
         application.id,
         application.applicationNo,
@@ -220,6 +222,7 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
         application.declarationNo,
         application.mhlwApplicationNo,
         application.carrierSubmittedDate,
+        application.carrierBookedDate,
         application.awbNo,
         application.mhlwStatus,
         application.permitReturnedDate,
@@ -277,7 +280,8 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
          customs_note = coalesce($19, customs_note),
          applied_date = coalesce($20, applied_date),
          awb_no = coalesce($21, awb_no),
-         updated_by = $22
+         carrier_booked_date = coalesce($22, carrier_booked_date),
+         updated_by = $23
        where id = $1`,
       [
         id,
@@ -301,6 +305,7 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
         input.customsNote ?? null,
         input.appliedDate ?? null,
         input.awbNo ?? null,
+        input.carrierBookedDate ?? null,
         actorId ?? null,
       ],
     );
@@ -309,6 +314,13 @@ export class PgImportApplicationRepository implements IImportApplicationReposito
   async findApplicationType(id: string): Promise<{ id: string; typeName: string } | null> {
     const result = await this.db.query<{id:string;type_name:string}>(
       `select id,type_name from import_application_types where id=$1 and is_active`, [id],
+    );
+    const row=result.rows[0]; return row ? {id:row.id,typeName:row.type_name} : null;
+  }
+
+  async findApplicationTypeByCode(code: string): Promise<{ id: string; typeName: string } | null> {
+    const result = await this.db.query<{id:string;type_name:string}>(
+      `select id,type_name from import_application_types where type_code=$1 and is_active`, [code],
     );
     const row=result.rows[0]; return row ? {id:row.id,typeName:row.type_name} : null;
   }

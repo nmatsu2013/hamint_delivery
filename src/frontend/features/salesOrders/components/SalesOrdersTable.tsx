@@ -1,16 +1,19 @@
+import { Fragment, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { StatusPill } from '../../../components/elements/StatusPill';
 import { EmptyState } from '../../../components/elements/StateViews';
 import { DESIGN_TOKENS } from '../../../lib/designTokens';
 import { formatCurrency, formatNumber, formatShortDate } from '../../../lib/format';
 import type { SalesOrderSummary } from '../../../types/api';
+import { getSalesOrderDetail } from '../api/salesOrdersApi';
 
 const PROGRESS_BY_STATUS: Record<string, number> = {
   受付: 1,
   発注済: 2,
-  '輸入・輸送中': 4,
-  入荷済: 5,
-  出荷済: 6,
-  完了: 8,
+  '輸入・輸送中': 5,
+  入荷済: 6,
+  出荷済: 7,
+  完了: 9,
   取消: 0,
 };
 
@@ -44,18 +47,47 @@ export function SalesOrdersTable({
             <th className="align-right">金額（税抜）</th>
             <th>希望納期</th>
             <th>請求状態</th>
+            <th className="order-note-column">
+              <span className="sr-only">経過メモ</span>
+            </th>
             <th>
               <span style={{ position: 'absolute', left: -9999 }}>操作</span>
             </th>
           </tr>
         </thead>
         <tbody>
-          {items.map((item) => {
-            const progress = progressOf(item.status);
-            return (
-              <tr key={item.id}>
+          {items.map((item) => <SalesOrderRows key={item.id} item={item} onOpen={onOpen} />)}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SalesOrderRows({ item, onOpen }: { item: SalesOrderSummary; onOpen: (orderId: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const detailQuery = useQuery({
+    queryKey: ['sales-order-detail', item.id],
+    queryFn: () => getSalesOrderDetail(item.id),
+    enabled: expanded,
+  });
+  const progress = progressOf(item.status);
+  return (
+    <Fragment>
+      <tr>
                 <td className="nowrap">{formatShortDate(item.orderDate)}</td>
-                <td className="mono">{item.orderNo}</td>
+                <td className="mono nowrap">
+                  <button
+                    type="button"
+                    className="btn-open"
+                    onClick={() => setExpanded((value) => !value)}
+                    aria-expanded={expanded}
+                    aria-controls={`order-lines-${item.id}`}
+                    style={{ marginRight: 8 }}
+                  >
+                    {expanded ? '▾' : '▸'}
+                  </button>
+                  {item.orderNo}
+                </td>
                 <td>
                   <StatusPill status={item.status} />
                 </td>
@@ -63,9 +95,9 @@ export function SalesOrdersTable({
                   <div
                     className="progress-bars"
                     role="img"
-                    aria-label={`進み具合 ${progress}/8`}
+                    aria-label={`進み具合 ${progress}/9`}
                   >
-                    {Array.from({ length: 8 }, (_, index) => (
+                    {Array.from({ length: 9 }, (_, index) => (
                       <span
                         key={index}
                         className={
@@ -91,7 +123,7 @@ export function SalesOrdersTable({
                             : '#5B6B80',
                       }}
                     >
-                      {progress}/8
+                      {progress}/9
                     </span>
                   </div>
                 </td>
@@ -101,7 +133,7 @@ export function SalesOrdersTable({
                   {item.mainProductName}
                   {item.lineCount > 1 ? ` ほか${item.lineCount - 1}点` : ''}
                 </td>
-                <td className="align-right nowrap">{formatNumber(item.quantity)}</td>
+                <td className="align-right nowrap">—</td>
                 <td className="align-right amount nowrap">
                   {formatCurrency(item.totalAmount, item.currency)}
                 </td>
@@ -115,6 +147,32 @@ export function SalesOrdersTable({
                 >
                   {item.paymentStatus}
                 </td>
+                <td className="order-note-cell">
+                  {item.statusNotes.length > 0 ? (
+                    <div className="order-note-indicator">
+                      <button
+                        type="button"
+                        className="order-note-icon"
+                        aria-label={`経過メモ ${item.statusNotes.length}件`}
+                        aria-describedby={`order-note-tooltip-${item.id}`}
+                        title={item.statusNotes.map((note) => `${note.notedOn}: ${note.content}`).join('\n')}
+                      >
+                        !
+                      </button>
+                      <div id={`order-note-tooltip-${item.id}`} className="order-note-tooltip" role="tooltip">
+                        <strong>経過メモ（{item.statusNotes.length}件）</strong>
+                        <ul>
+                          {item.statusNotes.map((note, index) => (
+                            <li key={`${note.notedOn}-${index}`}>
+                              <time>{formatShortDate(note.notedOn)}</time>
+                              <span>{note.content}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  ) : null}
+                </td>
                 <td className="align-right">
                   <button
                     type="button"
@@ -125,11 +183,30 @@ export function SalesOrdersTable({
                     開く
                   </button>
                 </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+      </tr>
+      {expanded ? (
+        <tr id={`order-lines-${item.id}`} className="order-lines-accordion-row">
+          <td colSpan={13} style={{ background: '#f8fafc', padding: '12px 24px' }}>
+            {detailQuery.isLoading ? <span className="subtle">商品明細を読み込み中…</span> : null}
+            {detailQuery.isError ? <span style={{ color: '#b91c1c' }}>商品明細を取得できませんでした</span> : null}
+            {detailQuery.data ? (
+              <table className="data-table" style={{ margin: 0 }}>
+                <thead><tr><th>商品コード</th><th>商品名</th><th className="align-right">数量</th><th>単位</th></tr></thead>
+                <tbody>
+                  {detailQuery.data.order.lines.map((line) => (
+                    <tr key={line.id}>
+                      <td className="mono">{line.productCode ?? '—'}</td>
+                      <td>{line.productName ?? '—'}</td>
+                      <td className="align-right">{formatNumber(line.quantity)}</td>
+                      <td>{line.orderUnit ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+          </td>
+        </tr>
+      ) : null}
+    </Fragment>
   );
 }

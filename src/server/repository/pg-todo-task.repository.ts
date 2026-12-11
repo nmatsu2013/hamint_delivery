@@ -1,4 +1,4 @@
-import type { TodoProcess, TodoStatus, TodoTaskEntity } from '../domain/entities/todo-task.entity.js';
+import type { TodoProcess, TodoStatus, TodoTaskEntity, TodoTaskKind } from '../domain/entities/todo-task.entity.js';
 import type { ITodoTaskRepository } from '../domain/repositories/todo-task.repository.interface.js';
 import type { Queryable } from './database.js';
 
@@ -23,6 +23,9 @@ interface CandidateRow {
 
 interface TaskRow extends CandidateRow {
   id: string;
+  task_kind: TodoTaskKind;
+  message_sender: string | null;
+  message_recipient: string | null;
   status: TodoStatus;
   completion_kind: 'manual' | 'auto' | null;
   completed_at: string | null;
@@ -106,11 +109,11 @@ export class PgTodoTaskRepository implements ITodoTaskRepository {
 
     for (const task of candidates.rows) {
       await this.db.query(`insert into todo_tasks
-        (dedupe_key,rule_code,process,title,detail,due_date,due_time,sales_order_id,purchase_order_id,
+        (dedupe_key,rule_code,process,task_kind,title,detail,due_date,due_time,sales_order_id,purchase_order_id,
          import_application_id,shipment_id,customer_id,customer_name,order_no,product_summary,requested_date)
-        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+        values ($1,$2,$3,'auto',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
         on conflict (dedupe_key) do update set rule_code=excluded.rule_code, process=excluded.process,
-          title=excluded.title, detail=excluded.detail, due_date=excluded.due_date, due_time=excluded.due_time,
+          task_kind='auto', title=excluded.title, detail=excluded.detail, due_date=excluded.due_date, due_time=excluded.due_time,
           sales_order_id=excluded.sales_order_id, purchase_order_id=excluded.purchase_order_id,
           import_application_id=excluded.import_application_id, shipment_id=excluded.shipment_id,
           customer_id=excluded.customer_id, customer_name=excluded.customer_name, order_no=excluded.order_no,
@@ -138,12 +141,12 @@ export class PgTodoTaskRepository implements ITodoTaskRepository {
 
   async create(task: TodoTaskEntity, actorId: string): Promise<TodoTaskEntity> {
     const result = await this.db.query<TaskRow>(`insert into todo_tasks
-      (id,dedupe_key,rule_code,process,title,detail,due_date,due_time,sales_order_id,
+      (id,dedupe_key,rule_code,process,task_kind,title,detail,message_sender,message_recipient,due_date,due_time,sales_order_id,
        purchase_order_id,import_application_id,shipment_id,customer_id,customer_name,order_no,
        product_summary,requested_date,status,created_by,updated_by)
-      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'open',$18,$18)
-      returning *`, [task.id,task.dedupeKey,task.ruleCode,task.process,task.title,task.detail,
-      task.dueDate,task.dueTime,task.salesOrderId,task.purchaseOrderId,task.importApplicationId,
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,'open',$21,$21)
+      returning *`, [task.id,task.dedupeKey,task.ruleCode,task.process,task.taskKind,task.title,task.detail,
+      task.messageSender,task.messageRecipient,task.dueDate,task.dueTime,task.salesOrderId,task.purchaseOrderId,task.importApplicationId,
       task.shipmentId,task.customerId,task.customerName,task.orderNo,task.productSummary,
       task.requestedDate,actorId]);
     return mapTask(result.rows[0]);
@@ -160,8 +163,8 @@ export class PgTodoTaskRepository implements ITodoTaskRepository {
 }
 
 function mapTask(row: TaskRow): TodoTaskEntity {
-  return {id:row.id,dedupeKey:row.dedupe_key,ruleCode:row.rule_code,process:row.process,title:row.title,
-    detail:row.detail,dueDate:row.due_date,dueTime:String(row.due_time).slice(0,5),salesOrderId:row.sales_order_id,
+  return {id:row.id,dedupeKey:row.dedupe_key,ruleCode:row.rule_code,process:row.process,taskKind:row.task_kind,title:row.title,
+    detail:row.detail,messageSender:row.message_sender,messageRecipient:row.message_recipient,dueDate:row.due_date,dueTime:String(row.due_time).slice(0,5),salesOrderId:row.sales_order_id,
     purchaseOrderId:row.purchase_order_id,importApplicationId:row.import_application_id,shipmentId:row.shipment_id,
     customerId:row.customer_id,customerName:row.customer_name,orderNo:row.order_no,productSummary:row.product_summary,
     requestedDate:row.requested_date,status:row.status,completionKind:row.completion_kind,completedAt:row.completed_at};

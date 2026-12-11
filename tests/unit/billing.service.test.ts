@@ -257,6 +257,42 @@ describe('BillingService', () => {
     expect(res3.completedSalesOrderIds).toEqual(['order-1']);
   });
 
+  it('配送・入金済みでも輸入確認と通関が終わるまでは受注を完了しない', async () => {
+    const updateLineStatus = vi.fn().mockResolvedValue(undefined);
+    const updateStatus = vi.fn().mockResolvedValue(undefined);
+    let importCompleted = false;
+    const repos = {
+      invoices: {
+        findBySalesOrderId: vi.fn().mockResolvedValue([{ status: '入金済' }]),
+      },
+      salesOrders: {
+        findLinesByOrderId: vi.fn().mockResolvedValue([makeOrderLine('line-1', '出荷済')]),
+        updateLineStatus,
+        updateStatus,
+      },
+      purchaseOrders: {
+        findByOrderLineId: vi.fn().mockResolvedValue({ id: 'po-1' }),
+      },
+      importApplications: {
+        findByPurchaseOrderId: vi.fn().mockImplementation(async () => ({
+          id: 'import-1',
+          mhlwStatus: '確認済（許可証受領）',
+          customsStatus: importCompleted ? '通関済' : '許可証を通関部へ送付済',
+        })),
+      },
+    } as unknown as RepositoryContext;
+
+    expect(await completeOrderIfPaidAndDelivered(repos, 'order-1', actor.id)).toBe(false);
+    expect(updateStatus).toHaveBeenCalledWith('order-1', '輸入・輸送中', actor.id);
+    expect(updateLineStatus).not.toHaveBeenCalled();
+
+    importCompleted = true;
+    updateStatus.mockClear();
+    expect(await completeOrderIfPaidAndDelivered(repos, 'order-1', actor.id)).toBe(true);
+    expect(updateLineStatus).toHaveBeenCalledWith('line-1', '完了', actor.id);
+    expect(updateStatus).toHaveBeenCalledWith('order-1', '完了', actor.id);
+  });
+
   it('実入金が請求額に達していない場合は入金済みへ変更しない', async () => {
     const invoice = {
       id: 'inv-1', invoiceNo: 'inv261210-01', customerId: 'cust-1', invoiceDate: '2026-12-10',

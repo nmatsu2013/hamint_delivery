@@ -18,6 +18,9 @@ interface ProductRow {
   spec_note: string | null;
   usage: string | null;
   priority_class: string | null;
+  new_price: string | null;
+  order_line_type: 'product' | 'shipping' | 'discount';
+  adjustment_unit_price: string | null;
   pack_qty: number;
   unit: string;
   is_lot_managed: boolean;
@@ -45,6 +48,9 @@ function mapProduct(row: ProductRow): ProductEntity {
     specNote: row.spec_note,
     usage: row.usage,
     priorityClass: row.priority_class,
+    newPrice: toNullableNumber(row.new_price),
+    orderLineType: row.order_line_type,
+    adjustmentUnitPrice: toNullableNumber(row.adjustment_unit_price),
     packQty: row.pack_qty,
     unit: row.unit,
     isLotManaged: row.is_lot_managed,

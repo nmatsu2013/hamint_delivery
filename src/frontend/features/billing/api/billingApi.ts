@@ -68,7 +68,7 @@ export function updateInvoiceSending(
 export function updateInvoicePaymentStatus(
   invoiceId: string,
   payload: {
-    toStatus: 'unpaid' | 'hold_normal' | 'paid';
+    toStatus: 'unpaid' | 'notified' | 'hold_info_required' | 'hold_normal' | 'paid' | 'cancelled';
     changedOn?: string;
     correction?: boolean;
     note?: string;

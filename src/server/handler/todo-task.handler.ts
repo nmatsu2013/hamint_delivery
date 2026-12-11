@@ -7,8 +7,11 @@ import { parseJson, requireUuid } from './validation.js';
 const CompletionSchema = z.object({ completed: z.boolean() });
 const CreateTodoSchema = z.object({
   process: z.enum(['purchase','billing_payment','import_delivery']),
+  taskKind: z.enum(['auto','message']).optional(),
   title: z.string().trim().min(1).max(200),
   detail: z.string().trim().max(2000).optional(),
+  messageSender: z.string().trim().max(100).optional(),
+  messageRecipient: z.string().trim().max(100).optional(),
   dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   dueTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
   customerId: z.string().uuid().optional(),
