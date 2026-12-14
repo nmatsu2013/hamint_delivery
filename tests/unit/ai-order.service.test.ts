@@ -167,6 +167,27 @@ describe('AiOrderService', () => {
     expect(sessions.sessions.size).toBe(1);
   });
 
+  it('英語だけのAI進行メッセージは日本語に補正して保存・返却する', async () => {
+    const sessions = new InMemoryAiSessionRepository();
+    const service = createService(
+      fakeClient({
+        text: "I'll check the purchase order data first.",
+        calls: [{ id: 'call_1', name: 'inspectBusinessSchema', args: {} }],
+      }),
+      sessions,
+    );
+
+    const response = await service.next(actor, {
+      requestId: REQUEST_ID,
+      input: '発注番号 po261211-02 を確認して',
+    });
+
+    expect(response.message).toBe('発注データを確認します。');
+    expect(sessions.sessions.get(response.sessionId)?.messages.at(-1)?.content).toBe(
+      '発注データを確認します。',
+    );
+  });
+
   it('B-02 同じrequestIdの再送は日次カウントもDeepSeek呼び出しも増やさない', async () => {
     const client = fakeClient({
       text: null,

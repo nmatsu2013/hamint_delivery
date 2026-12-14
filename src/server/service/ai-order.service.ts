@@ -39,6 +39,7 @@ import {
 } from '../../shared/ai-order.schemas.js';
 import { AI_ORDER_SYSTEM_PROMPT } from '../ai/ai-order-system-prompt.js';
 import { todayInTokyo } from '../config/date.js';
+import { normalizeAiAssistantMessage } from '../../shared/ai-assistant-message.js';
 
 export interface AiOrderServiceOptions extends AiOrderLimits {
   /** processingのまま残ったEVENTを再実行できるまでの時間 */
@@ -354,6 +355,10 @@ export class AiOrderService {
 
     const reply = await this.client.nextTurn({ messages: this.buildModelMessages(session) });
     const calls = this.validateModelCalls(reply.calls, session.observedIds);
+    const replyText = normalizeAiAssistantMessage(
+      reply.text,
+      calls.map((call) => call.name),
+    );
     const stop = calls.some(
       (call) =>
         call.name === 'fillOrderForm' ||
@@ -367,7 +372,7 @@ export class AiOrderService {
     session.messages.push({
       id: randomUUID(),
       role: 'assistant',
-      content: reply.text ?? '',
+      content: replyText,
       createdAt: now.toISOString(),
       ...(calls.length > 0 ? { toolCalls: calls } : {}),
     });
@@ -382,7 +387,7 @@ export class AiOrderService {
       revision: session.revision,
       status: session.status,
       calls,
-      ...(reply.text ? { message: reply.text } : {}),
+      ...(replyText ? { message: replyText } : {}),
       done: calls.length === 0 || stop,
     };
     this.log({
