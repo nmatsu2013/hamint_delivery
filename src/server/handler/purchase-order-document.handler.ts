@@ -10,6 +10,7 @@ const optionalText = z.string().max(2000).nullable().optional();
 
 const SavePurchaseOrderDocumentSchema = z.object({
   status: z.enum(['下書き', '確定']),
+  sourcePurchaseOrderNo: z.string().trim().min(1).max(100).nullable().optional(),
   orderDate: dateString,
   shippingDate: optionalDate,
   reservationDate: optionalDate,
@@ -42,9 +43,17 @@ const ListQuerySchema = z.object({
   offset: z.coerce.number().int().min(0).optional(),
 });
 
+const UpdateStatusSchema = z.object({ status: z.enum(['下書き', '確定']) }).strict();
+
 export function createPurchaseOrderDocumentRoutes(services: Services): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
   routes.get('/', async (c) => c.json(await services.purchaseOrderDocuments.list(parseQuery(c, ListQuerySchema))));
+  routes.get('/source/:purchaseOrderNo', async (c) => c.json(await services.purchaseOrderDocuments.getSource(c.req.param('purchaseOrderNo'))));
+  routes.patch('/:id/status', async (c) => c.json(await services.purchaseOrderDocuments.setStatus(
+    requireUuid(c.req.param('id'), '発注書'),
+    (await parseJson(c, UpdateStatusSchema)).status,
+    c.get('actor'),
+  )));
   routes.get('/:id', async (c) => c.json(await services.purchaseOrderDocuments.get(requireUuid(c.req.param('id'), '発注書'))));
   routes.post('/', async (c) => c.json(await services.purchaseOrderDocuments.create(await parseJson(c, SavePurchaseOrderDocumentSchema), c.get('actor')), 201));
   routes.patch('/:id', async (c) => c.json(await services.purchaseOrderDocuments.update(requireUuid(c.req.param('id'), '発注書'), await parseJson(c, SavePurchaseOrderDocumentSchema), c.get('actor'))));

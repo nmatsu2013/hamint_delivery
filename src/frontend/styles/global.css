@@ -3595,6 +3595,17 @@ select:not([multiple]) {
   font-weight: 700;
 }
 .purchase-document-status.is-final { background: #dff4ee; color: #14725f; }
+.purchase-document-table { min-width: 1060px; }
+.purchase-document-table th:nth-last-child(2),
+.purchase-document-table td:nth-last-child(2) { min-width: 88px; white-space: nowrap; }
+.purchase-document-table th:last-child,
+.purchase-document-table td:last-child { min-width: 180px; }
+.purchase-document-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  white-space: nowrap;
+}
 
 .purchase-document-editor-page { max-width: 1320px; }
 .purchase-document-editor-toolbar {
@@ -3685,7 +3696,7 @@ select:not([multiple]) {
 .purchase-document-party-block label:first-child { grid-column: 1 / -1; }
 .purchase-document-date-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
   margin-top: 20px;
   padding: 16px 18px;
@@ -3716,6 +3727,11 @@ select:not([multiple]) {
   padding: 16px 18px;
 }
 .purchase-document-delivery-fields .wide { grid-column: 1 / -1; }
+.purchase-document-linked-order {
+  grid-column: 1 / -1;
+  color: #526176;
+  font-size: 14px;
+}
 .purchase-document-delivery-fields textarea { resize: vertical; }
 .purchase-document-introduction {
   display: block;
@@ -3782,6 +3798,39 @@ select:not([multiple]) {
   margin-inline: auto;
   justify-content: flex-end;
   gap: 12px;
+}
+
+@media print {
+  @page { size: A4 portrait; margin: 8mm; }
+  body { background: #fff !important; }
+  .app-header,
+  .ai-order-panel,
+  .ai-order-backdrop,
+  .purchase-document-editor-toolbar,
+  .purchase-document-bottom-actions,
+  .purchase-document-add-line,
+  .purchase-document-remove-line,
+  .state-alert { display: none !important; }
+  .app-ai-workspace,
+  .app-page-content,
+  .purchase-document-editor-page {
+    display: block !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .purchase-document-sheet {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 8mm !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    background-size: 46px 28px;
+  }
+  .purchase-document-lines { min-width: 0 !important; table-layout: fixed; }
+  .purchase-document-sheet input,
+  .purchase-document-sheet textarea { color: #000 !important; }
 }
 
 @media (max-width: 980px) {

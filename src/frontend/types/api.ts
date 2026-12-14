@@ -184,6 +184,10 @@ export interface PurchaseOrderDocumentSummary {
 export interface PurchaseOrderDocument {
   id: string;
   documentNo: string;
+  sourcePurchaseOrderId: string | null;
+  sourcePurchaseOrderNo: string | null;
+  salesOrderId: string | null;
+  salesOrderNo: string | null;
   status: '下書き' | '確定';
   orderDate: string;
   shippingDate: string | null;
@@ -204,10 +208,12 @@ export interface PurchaseOrderDocument {
   totalAmount: number;
   lines: PurchaseOrderDocumentLine[];
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface PurchaseOrderDocumentPayload {
   status: '下書き' | '確定';
+  sourcePurchaseOrderNo?: string | null;
   orderDate: string;
   shippingDate: string | null;
   reservationDate: string | null;
@@ -231,6 +237,17 @@ export interface PurchaseOrderDocumentPayload {
     unitPrice: number;
     lineNote: string | null;
   }>;
+}
+
+export interface PurchaseOrderDocumentSource {
+  sourcePurchaseOrderId: string;
+  sourcePurchaseOrderNo: string;
+  salesOrderId: string;
+  salesOrderNo: string;
+  recipientCompany: string;
+  recipientName: string | null;
+  recipientAddress: string;
+  recipientTel: string;
 }
 
 export interface ImportDocument {

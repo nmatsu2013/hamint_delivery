@@ -1,17 +1,26 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '../components/elements/PageHeader';
 import { ErrorAlert, LoadingState } from '../components/elements/StateViews';
-import { getPurchaseOrderDocuments } from '../features/purchaseOrderDocuments/api/purchaseOrderDocumentsApi';
+import {
+  getPurchaseOrderDocuments,
+  updatePurchaseOrderDocumentStatus,
+} from '../features/purchaseOrderDocuments/api/purchaseOrderDocumentsApi';
 import { formatCurrency, formatDate, formatNumber } from '../lib/format';
 
 export function PurchaseOrderDocumentsPage() {
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const documentsQuery = useQuery({
     queryKey: ['purchase-order-documents', search, status],
     queryFn: () => getPurchaseOrderDocuments({ search: search.trim() || undefined, status: status || undefined }),
+  });
+  const statusMutation = useMutation({
+    mutationFn: ({ id, nextStatus }: { id: string; nextStatus: '下書き' | '確定' }) =>
+      updatePurchaseOrderDocumentStatus(id, nextStatus),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['purchase-order-documents'] }),
   });
 
   return (
@@ -47,6 +56,7 @@ export function PurchaseOrderDocumentsPage() {
         </div>
         {documentsQuery.isLoading ? <LoadingState /> : null}
         {documentsQuery.isError ? <div className="card-pad"><ErrorAlert error={documentsQuery.error} /></div> : null}
+        {statusMutation.isError ? <div className="card-pad"><ErrorAlert error={statusMutation.error} /></div> : null}
         {documentsQuery.data && documentsQuery.data.items.length > 0 ? (
           <div className="table-wrap">
             <table className="data-table purchase-document-table">
@@ -61,7 +71,20 @@ export function PurchaseOrderDocumentsPage() {
                     <td className="nowrap">{formatNumber(document.lineCount)}品</td>
                     <td className="align-right amount">{formatCurrency(document.totalAmount, document.currency)}</td>
                     <td><span className={`purchase-document-status ${document.status === '確定' ? 'is-final' : ''}`}>{document.status}</span></td>
-                    <td className="align-right"><Link className="btn btn-secondary btn-sm" to={`/purchase-documents/${document.id}`}>開く</Link></td>
+                    <td className="align-right purchase-document-actions">
+                      <Link className="btn btn-secondary btn-sm" to={`/purchase-documents/${document.id}`}>編集</Link>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        disabled={statusMutation.isPending}
+                        onClick={() => statusMutation.mutate({
+                          id: document.id,
+                          nextStatus: document.status === '確定' ? '下書き' : '確定',
+                        })}
+                      >
+                        {document.status === '確定' ? '確定取消' : '確定'}
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>

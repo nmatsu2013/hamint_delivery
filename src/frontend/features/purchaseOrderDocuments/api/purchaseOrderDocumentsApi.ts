@@ -3,6 +3,7 @@ import type {
   ListResponse,
   PurchaseOrderDocument,
   PurchaseOrderDocumentPayload,
+  PurchaseOrderDocumentSource,
   PurchaseOrderDocumentSummary,
 } from '../../../types/api';
 
@@ -24,4 +25,14 @@ export function createPurchaseOrderDocument(payload: PurchaseOrderDocumentPayloa
 
 export function updatePurchaseOrderDocument(id: string, payload: PurchaseOrderDocumentPayload) {
   return api.patch<PurchaseOrderDocument>(`/purchase-order-documents/${id}`, payload);
+}
+
+export function getPurchaseOrderDocumentSource(purchaseOrderNo: string) {
+  return api.get<PurchaseOrderDocumentSource>(
+    `/purchase-order-documents/source/${encodeURIComponent(purchaseOrderNo)}`,
+  );
+}
+
+export function updatePurchaseOrderDocumentStatus(id: string, status: '下書き' | '確定') {
+  return api.patch<PurchaseOrderDocument>(`/purchase-order-documents/${id}/status`, { status });
 }

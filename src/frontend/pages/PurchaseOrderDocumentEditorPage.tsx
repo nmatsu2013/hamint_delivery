@@ -5,6 +5,7 @@ import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/S
 import {
   createPurchaseOrderDocument,
   getPurchaseOrderDocument,
+  getPurchaseOrderDocumentSource,
   updatePurchaseOrderDocument,
 } from '../features/purchaseOrderDocuments/api/purchaseOrderDocumentsApi';
 import { todayInputValue } from '../lib/format';
@@ -31,6 +32,7 @@ function newLine(): EditableLine {
 function initialForm(): PurchaseOrderDocumentPayload {
   return {
     status: '下書き',
+    sourcePurchaseOrderNo: null,
     orderDate: todayInputValue(),
     shippingDate: null,
     reservationDate: null,
@@ -60,6 +62,7 @@ export function PurchaseOrderDocumentEditorPage() {
   const [lines, setLines] = useState<EditableLine[]>([newLine()]);
   const [error, setError] = useState<unknown>(null);
   const [aiAppliedMessage, setAiAppliedMessage] = useState<string | null>(null);
+  const [linkedSalesOrderNo, setLinkedSalesOrderNo] = useState<string | null>(null);
   const aiAppliedRef = useRef(false);
   const aiPurchaseDocumentDraft = useAiPurchaseOrderDocumentHandoffStore((state) => state.draft);
   const clearAiPurchaseDocumentDraft = useAiPurchaseOrderDocumentHandoffStore((state) => state.clear);
@@ -75,6 +78,7 @@ export function PurchaseOrderDocumentEditorPage() {
     if (!document || aiAppliedRef.current) return;
     setForm({
       status: document.status,
+      sourcePurchaseOrderNo: document.sourcePurchaseOrderNo,
       orderDate: document.orderDate,
       shippingDate: document.shippingDate,
       reservationDate: document.reservationDate,
@@ -101,6 +105,7 @@ export function PurchaseOrderDocumentEditorPage() {
       unitPrice: String(line.unitPrice),
       lineNote: line.lineNote ?? '',
     })));
+    setLinkedSalesOrderNo(document.salesOrderNo);
   }, [documentQuery.data]);
 
   useEffect(() => {
@@ -110,6 +115,7 @@ export function PurchaseOrderDocumentEditorPage() {
     setForm((current) => ({
       ...current,
       status: '下書き',
+      sourcePurchaseOrderNo: draft.sourcePurchaseOrderNo ?? null,
       orderDate: draft.orderDate,
       shippingDate:
         draft.shippingDate === undefined ? current.shippingDate : draft.shippingDate,
@@ -146,6 +152,23 @@ export function PurchaseOrderDocumentEditorPage() {
         ? `発注 ${draft.sourcePurchaseOrderNo} の内容をAIから反映しました。内容を確認して保存してください。`
         : 'AIから発注内容を反映しました。内容を確認して保存してください。',
     );
+    if (draft.sourcePurchaseOrderNo) {
+      void getPurchaseOrderDocumentSource(draft.sourcePurchaseOrderNo)
+        .then((source) => {
+          setLinkedSalesOrderNo(source.salesOrderNo);
+          setForm((current) => ({
+            ...current,
+            sourcePurchaseOrderNo: source.sourcePurchaseOrderNo,
+            recipientCompany: source.recipientCompany,
+            recipientName: source.recipientName,
+            recipientAddress: source.recipientAddress,
+            recipientTel: source.recipientTel,
+          }));
+        })
+        .catch(() => {
+          // 紐付け先が見つからない場合も、AIが反映した内容はそのまま編集できる。
+        });
+    }
     clearAiPurchaseDocumentDraft();
   }, [aiPurchaseDocumentDraft, clearAiPurchaseDocumentDraft]);
 
@@ -215,6 +238,7 @@ export function PurchaseOrderDocumentEditorPage() {
         </div>
         <div className="btn-row">
           <Link className="btn btn-secondary" to="/purchase-documents">キャンセル</Link>
+          <button type="button" className="btn btn-secondary purchase-document-print" onClick={() => window.print()}>印刷</button>
           <button type="button" className="btn btn-primary" disabled={saveMutation.isPending} onClick={() => { setError(null); saveMutation.mutate(); }}>
             {saveMutation.isPending ? '保存中…' : '保存する'}
           </button>
@@ -253,12 +277,14 @@ export function PurchaseOrderDocumentEditorPage() {
           <label>出荷予定日<input type="date" value={form.shippingDate ?? ''} onChange={(e) => setForm({ ...form, shippingDate: e.target.value || null })} /></label>
           <label>納品希望日<input type="date" value={form.reservationDate ?? ''} onChange={(e) => setForm({ ...form, reservationDate: e.target.value || null })} /></label>
           <label>通貨<input value={form.currency} maxLength={3} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></label>
-          <label>状態<select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as '下書き' | '確定' })}><option>下書き</option><option>確定</option></select></label>
         </div>
 
         <div className="purchase-document-delivery">
           <div className="purchase-document-section-label">納品先</div>
           <div className="purchase-document-delivery-fields">
+            {linkedSalesOrderNo ? (
+              <div className="purchase-document-linked-order">紐付け受注：<strong>{linkedSalesOrderNo}</strong></div>
+            ) : null}
             <label>会社・クリニック名<input value={form.recipientCompany ?? ''} onChange={(e) => setForm({ ...form, recipientCompany: e.target.value })} /></label>
             <label>受取人<input value={form.recipientName ?? ''} onChange={(e) => setForm({ ...form, recipientName: e.target.value })} /></label>
             <label className="wide">住所<textarea rows={2} value={form.recipientAddress ?? ''} onChange={(e) => setForm({ ...form, recipientAddress: e.target.value })} /></label>
@@ -297,6 +323,7 @@ export function PurchaseOrderDocumentEditorPage() {
 
       <div className="purchase-document-bottom-actions">
         <Link className="btn btn-secondary" to="/purchase-documents">キャンセル</Link>
+        <button type="button" className="btn btn-secondary purchase-document-print" onClick={() => window.print()}>印刷</button>
         <button type="button" className="btn btn-primary" disabled={saveMutation.isPending} onClick={() => { setError(null); saveMutation.mutate(); }}>{saveMutation.isPending ? '保存中…' : '保存する'}</button>
       </div>
     </main>

@@ -3,6 +3,7 @@ import type { Actor } from '../domain/entities/actor.entity.js';
 import type {
   PurchaseOrderDocumentEntity,
   PurchaseOrderDocumentLineEntity,
+  PurchaseOrderDocumentSourceEntity,
   SavePurchaseOrderDocumentInput,
 } from '../domain/entities/purchase-order-document.entity.js';
 import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
@@ -38,6 +39,7 @@ function mergeDocument(
   id: string,
   documentNo: string,
   input: SavePurchaseOrderDocumentInput,
+  source: PurchaseOrderDocumentSourceEntity | null,
   createdAt = new Date().toISOString(),
 ): PurchaseOrderDocumentEntity {
   const lines = buildLines(id, input);
@@ -45,6 +47,10 @@ function mergeDocument(
   return {
     id,
     documentNo,
+    sourcePurchaseOrderId: source?.sourcePurchaseOrderId ?? null,
+    sourcePurchaseOrderNo: source?.sourcePurchaseOrderNo ?? null,
+    salesOrderId: source?.salesOrderId ?? null,
+    salesOrderNo: source?.salesOrderNo ?? null,
     status: input.status,
     orderDate: input.orderDate,
     shippingDate: input.shippingDate ?? null,
@@ -53,10 +59,10 @@ function mergeDocument(
     supplierName: input.supplierName.trim(),
     supplierContact: nullable(input.supplierContact),
     supplierTel: nullable(input.supplierTel),
-    recipientCompany: nullable(input.recipientCompany),
-    recipientName: nullable(input.recipientName),
-    recipientAddress: nullable(input.recipientAddress),
-    recipientTel: nullable(input.recipientTel),
+    recipientCompany: nullable(input.recipientCompany) ?? source?.recipientCompany ?? null,
+    recipientName: nullable(input.recipientName) ?? source?.recipientName ?? null,
+    recipientAddress: nullable(input.recipientAddress) ?? source?.recipientAddress ?? null,
+    recipientTel: nullable(input.recipientTel) ?? source?.recipientTel ?? null,
     issuerName: input.issuerName.trim(),
     issuerContact: nullable(input.issuerContact),
     issuerTel: nullable(input.issuerTel),
@@ -85,14 +91,41 @@ export class PurchaseOrderDocumentService {
   }
 
   async get(id: string) {
-    return ensureFound(await this.uow.repos.purchaseOrderDocuments.findById(id), '発注書', id);
+    const document = ensureFound(
+      await this.uow.repos.purchaseOrderDocuments.findById(id),
+      '発注書',
+      id,
+    );
+    if (!document.sourcePurchaseOrderNo) return document;
+    const source = await this.uow.repos.purchaseOrderDocuments.findSourceByPurchaseOrderNo(
+      document.sourcePurchaseOrderNo,
+    );
+    if (!source) return document;
+    return {
+      ...document,
+      recipientCompany: document.recipientCompany ?? source.recipientCompany,
+      recipientName: document.recipientName ?? source.recipientName,
+      recipientAddress: document.recipientAddress ?? source.recipientAddress,
+      recipientTel: document.recipientTel ?? source.recipientTel,
+    };
+  }
+
+  async getSource(purchaseOrderNo: string) {
+    return ensureFound(
+      await this.uow.repos.purchaseOrderDocuments.findSourceByPurchaseOrderNo(purchaseOrderNo.trim()),
+      '紐付ける受注データ',
+      purchaseOrderNo,
+    );
   }
 
   async create(input: SavePurchaseOrderDocumentInput, actor: Actor) {
     return this.uow.run(async (repos) => {
       const id = randomUUID();
       const documentNo = await repos.purchaseOrderDocuments.generateDocumentNo(new Date(`${input.orderDate}T00:00:00Z`));
-      const document = mergeDocument(id, documentNo, input);
+      const source = input.sourcePurchaseOrderNo
+        ? await repos.purchaseOrderDocuments.findSourceByPurchaseOrderNo(input.sourcePurchaseOrderNo)
+        : null;
+      const document = mergeDocument(id, documentNo, input, source);
       await repos.purchaseOrderDocuments.save(document, document.lines, actor.id);
       return ensureFound(await repos.purchaseOrderDocuments.findById(id), '発注書', id);
     }, actor);
@@ -101,8 +134,20 @@ export class PurchaseOrderDocumentService {
   async update(id: string, input: SavePurchaseOrderDocumentInput, actor: Actor) {
     return this.uow.run(async (repos) => {
       const existing = ensureFound(await repos.purchaseOrderDocuments.findById(id), '発注書', id);
-      const document = mergeDocument(id, existing.documentNo, input, existing.createdAt);
+      const sourceNo = input.sourcePurchaseOrderNo ?? existing.sourcePurchaseOrderNo;
+      const source = sourceNo
+        ? await repos.purchaseOrderDocuments.findSourceByPurchaseOrderNo(sourceNo)
+        : null;
+      const document = mergeDocument(id, existing.documentNo, input, source, existing.createdAt);
       await repos.purchaseOrderDocuments.update(document, document.lines, actor.id);
+      return ensureFound(await repos.purchaseOrderDocuments.findById(id), '発注書', id);
+    }, actor);
+  }
+
+  async setStatus(id: string, status: '下書き' | '確定', actor: Actor) {
+    return this.uow.run(async (repos) => {
+      ensureFound(await repos.purchaseOrderDocuments.findById(id), '発注書', id);
+      await repos.purchaseOrderDocuments.setStatus(id, status, actor.id);
       return ensureFound(await repos.purchaseOrderDocuments.findById(id), '発注書', id);
     }, actor);
   }

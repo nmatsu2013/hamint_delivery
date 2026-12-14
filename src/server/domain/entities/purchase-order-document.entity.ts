@@ -14,6 +14,10 @@ export interface PurchaseOrderDocumentLineEntity {
 export interface PurchaseOrderDocumentEntity {
   id: string;
   documentNo: string;
+  sourcePurchaseOrderId: string | null;
+  sourcePurchaseOrderNo: string | null;
+  salesOrderId: string | null;
+  salesOrderNo: string | null;
   status: PurchaseOrderDocumentStatus;
   orderDate: string;
   shippingDate: string | null;
@@ -61,6 +65,7 @@ export interface PurchaseOrderDocumentLineInput {
 
 export interface SavePurchaseOrderDocumentInput {
   status: PurchaseOrderDocumentStatus;
+  sourcePurchaseOrderNo?: string | null;
   orderDate: string;
   shippingDate?: string | null;
   reservationDate?: string | null;
@@ -78,4 +83,15 @@ export interface SavePurchaseOrderDocumentInput {
   introduction: string;
   note?: string | null;
   lines: PurchaseOrderDocumentLineInput[];
+}
+
+export interface PurchaseOrderDocumentSourceEntity {
+  sourcePurchaseOrderId: string;
+  sourcePurchaseOrderNo: string;
+  salesOrderId: string;
+  salesOrderNo: string;
+  recipientCompany: string;
+  recipientName: string | null;
+  recipientAddress: string;
+  recipientTel: string;
 }
