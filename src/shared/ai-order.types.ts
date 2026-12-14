@@ -39,6 +39,32 @@ export type AiOrderDraft = {
   lines: AiOrderLineDraft[];
 };
 
+export type AiPurchaseOrderDocumentLineDraft = {
+  productName: string;
+  productCode?: string | null;
+  quantity: number;
+  unitPrice: number;
+  lineNote?: string | null;
+};
+
+/** AIから発注書作成画面へ反映する下書き。DBへの登録は行わない。 */
+export type AiPurchaseOrderDocumentDraft = {
+  sourcePurchaseOrderNo?: string | null;
+  supplierName: string;
+  supplierContact?: string | null;
+  supplierTel?: string | null;
+  orderDate: string;
+  shippingDate?: string | null;
+  reservationDate?: string | null;
+  currency: string;
+  recipientCompany?: string | null;
+  recipientName?: string | null;
+  recipientAddress?: string | null;
+  recipientTel?: string | null;
+  note?: string | null;
+  lines: AiPurchaseOrderDocumentLineDraft[];
+};
+
 export type AiOrderChoice = { value: string; label: string };
 
 export type ToolArgsMap = {
@@ -52,6 +78,7 @@ export type ToolArgsMap = {
   searchProducts: { keyword: string; limit?: number };
   getPrice: { customerId: string; productId: string };
   fillOrderForm: AiOrderDraft;
+  fillPurchaseOrderDocumentForm: AiPurchaseOrderDocumentDraft;
   askUser: {
     question: string;
     choices?: AiOrderChoice[];

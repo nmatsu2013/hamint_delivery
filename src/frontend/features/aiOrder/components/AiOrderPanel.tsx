@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import type { AiOrderDraft, AiOrderStatus } from '../../../../shared/ai-order.types';
 import { ErrorAlert } from '../../../components/elements/StateViews';
@@ -29,6 +29,11 @@ const EXAMPLE_PROMPTS = [
   '希望納期12月20日、備考は午前着',
 ];
 
+const PURCHASE_DOCUMENT_EXAMPLE_PROMPTS = [
+  '発注番号 po261211-02 の内容を左の発注書に反映して',
+  'この発注の仕入先・発注日・納期・通貨・全明細を発注書へ入力して',
+];
+
 interface AiOrderPanelProps {
   onClose: () => void;
 }
@@ -36,6 +41,7 @@ interface AiOrderPanelProps {
 /** 受注一覧の右側に表示するAIチャットパネル。 */
 export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const { sendMessage, abort, restart } = useAiOrderAgent();
   const { status, messages, draft, pendingQuestion, error, sessionId, orderId, orderNo, activeRequestId } =
@@ -47,6 +53,10 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLElement>(null);
   const busy = activeRequestId !== null;
+  const isPurchaseDocumentPage = location.pathname.startsWith('/purchase-documents/');
+  const examplePrompts = isPurchaseDocumentPage
+    ? PURCHASE_DOCUMENT_EXAMPLE_PROMPTS
+    : EXAMPLE_PROMPTS;
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -219,9 +229,13 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
         <div className="ai-order-messages" aria-live="polite">
           {messages.length === 0 && !busy ? (
             <div className="ai-order-empty">
-              <p>自然言語で受注内容を入力してください。</p>
+              <p>
+                {isPurchaseDocumentPage
+                  ? '発注番号を指定すると、左側の発注書へ内容を反映できます。'
+                  : '自然言語で受注内容を入力してください。'}
+              </p>
               <ul>
-                {EXAMPLE_PROMPTS.map((prompt) => (
+                {examplePrompts.map((prompt) => (
                   <li key={prompt}>
                     <button
                       type="button"
@@ -283,7 +297,7 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
           ) : null}
           {registerError ? <ErrorAlert error={registerError} /> : null}
           <label className="ai-order-input-label" htmlFor="ai-order-input">
-            受注内容を入力
+            {isPurchaseDocumentPage ? '発注書への反映内容を入力' : '受注内容を入力'}
           </label>
           <textarea
             id="ai-order-input"
@@ -294,7 +308,9 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
             placeholder={
               status === 'completed'
                 ? '登録が完了しました。新しい会話を開始してください。'
-                : '例：ルラ美容クリニックの渋谷本院へFiora thread Cog 360を50箱、MAIL受注で登録して'
+                : isPurchaseDocumentPage
+                  ? '例：発注番号 po261211-02 の内容を左の発注書に反映して'
+                  : '例：ルラ美容クリニックの渋谷本院へFiora thread Cog 360を50箱、MAIL受注で登録して'
             }
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {

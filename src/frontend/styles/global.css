@@ -3747,6 +3747,14 @@ select:not([multiple]) {
 .purchase-document-lines .line-amount { text-align: right; font-weight: 700; white-space: nowrap; }
 .purchase-document-lines tfoot th { background: #cfd2d4; text-align: right; font-size: 17px; }
 .purchase-document-lines tfoot td { text-align: right; font-size: 18px; font-weight: 800; }
+.app-ai-workspace[data-ai-open='true'] .purchase-document-sheet { padding: 24px; }
+.app-ai-workspace[data-ai-open='true'] .purchase-document-lines {
+  min-width: 0;
+  table-layout: fixed;
+  font-size: 13px;
+}
+.app-ai-workspace[data-ai-open='true'] .purchase-document-lines th,
+.app-ai-workspace[data-ai-open='true'] .purchase-document-lines td { padding: 5px; }
 .purchase-document-remove-line {
   width: 30px;
   height: 30px;

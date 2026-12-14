@@ -92,6 +92,18 @@ export class AiOrderService {
           session.draft = call.args;
           sawDraft = true;
         }
+      } else if (call.name === 'fillPurchaseOrderDocumentForm' && result.ok) {
+        const data = (result.data ?? {}) as { applied?: unknown };
+        if (data.applied !== false) {
+          session.draft = null;
+          sawDraft = true;
+          session.messages.push({
+            id: randomUUID(),
+            role: 'assistant',
+            content: '発注書作成画面に内容を反映しました。左側の内容を確認して保存してください。',
+            createdAt: now.toISOString(),
+          });
+        }
       }
     }
     session.status = sawDraft
@@ -342,8 +354,15 @@ export class AiOrderService {
 
     const reply = await this.client.nextTurn({ messages: this.buildModelMessages(session) });
     const calls = this.validateModelCalls(reply.calls, session.observedIds);
-    const stop = calls.some((call) => call.name === 'fillOrderForm' || call.name === 'askUser');
-    const hasDraft = calls.some((call) => call.name === 'fillOrderForm');
+    const stop = calls.some(
+      (call) =>
+        call.name === 'fillOrderForm' ||
+        call.name === 'fillPurchaseOrderDocumentForm' ||
+        call.name === 'askUser',
+    );
+    const hasDraft = calls.some(
+      (call) => call.name === 'fillOrderForm' || call.name === 'fillPurchaseOrderDocumentForm',
+    );
 
     session.messages.push({
       id: randomUUID(),
@@ -405,7 +424,10 @@ export class AiOrderService {
     if (rawCalls.length === 0) return [];
     const calls = rawCalls.map((raw) => this.parseModelCall(raw));
     const stopCalls = calls.filter(
-      (call) => call.name === 'fillOrderForm' || call.name === 'askUser',
+      (call) =>
+        call.name === 'fillOrderForm' ||
+        call.name === 'fillPurchaseOrderDocumentForm' ||
+        call.name === 'askUser',
     );
     if (stopCalls.length > 0 && calls.length > 1) {
       throw new AiUpstreamError('AIが確定操作と他の操作を同時に要求しました。');

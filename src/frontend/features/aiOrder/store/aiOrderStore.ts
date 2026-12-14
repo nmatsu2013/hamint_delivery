@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type {
   AiChatMessage,
   AiOrderDraft,
+  AiPurchaseOrderDocumentDraft,
   AiOrderSessionSnapshot,
   AiOrderStatus,
   PendingQuestion,
@@ -113,3 +114,17 @@ export const useAiOrderHandoffStore = create<AiOrderHandoffState>()((set) => ({
   setDraft: (draft) => set({ draft }),
   clear: () => set({ draft: null }),
 }));
+
+interface AiPurchaseOrderDocumentHandoffState {
+  draft: AiPurchaseOrderDocumentDraft | null;
+  setDraft: (draft: AiPurchaseOrderDocumentDraft) => void;
+  clear: () => void;
+}
+
+/** AIが取得した既存発注データを、表示中の発注書フォームへ渡す一時store。 */
+export const useAiPurchaseOrderDocumentHandoffStore =
+  create<AiPurchaseOrderDocumentHandoffState>()((set) => ({
+    draft: null,
+    setDraft: (draft) => set({ draft }),
+    clear: () => set({ draft: null }),
+  }));

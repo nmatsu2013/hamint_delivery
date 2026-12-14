@@ -382,6 +382,66 @@ describe('AiOrderService', () => {
     expect(snapshot.draft).toEqual(draft());
   });
 
+  it('発注書フォームへの反映Toolを承認待ちで停止し、反映完了を記録する', async () => {
+    const purchaseDocumentDraft = {
+      sourcePurchaseOrderNo: 'po261211-02',
+      supplierName: 'MINPLUS',
+      orderDate: '2026-12-11',
+      shippingDate: '2026-12-18',
+      currency: 'KRW',
+      lines: [
+        {
+          productCode: 'A-1-009',
+          productName: 'Fiora thread PDO Cog 360 USP1',
+          quantity: 4,
+          unitPrice: 13600,
+        },
+      ],
+    };
+    const service = createService(
+      fakeClient({
+        text: '発注書へ反映します。',
+        calls: [
+          {
+            id: 'purchase_document_1',
+            name: 'fillPurchaseOrderDocumentForm',
+            args: purchaseDocumentDraft,
+          },
+        ],
+      }),
+      new InMemoryAiSessionRepository(),
+    );
+
+    const response = await service.next(actor, {
+      requestId: REQUEST_ID,
+      input: '発注番号 po261211-02 を左側へ反映して',
+    });
+
+    expect(response.status).toBe('awaiting_approval');
+    expect(response.done).toBe(true);
+    expect(response.calls[0]).toMatchObject({
+      name: 'fillPurchaseOrderDocumentForm',
+      args: purchaseDocumentDraft,
+    });
+
+    const snapshot = await service.recordResults(actor, {
+      requestId: REQUEST_ID,
+      sessionId: response.sessionId,
+      revision: response.revision,
+      results: [
+        {
+          toolCallId: 'purchase_document_1',
+          ok: true,
+          data: { applied: true, sourcePurchaseOrderNo: 'po261211-02' },
+        },
+      ],
+    });
+
+    expect(snapshot.status).toBe('awaiting_approval');
+    expect(snapshot.draft).toBeNull();
+    expect(snapshot.messages.at(-1)?.content).toContain('発注書作成画面に内容を反映しました');
+  });
+
   it('AIの処理ステップ上限に達したらfailedで停止する', async () => {
     const client = fakeClient({
       text: null,

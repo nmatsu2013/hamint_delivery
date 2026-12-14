@@ -17,7 +17,11 @@ import {
 } from '../api/aiOrderApi';
 import { executeToolCall } from '../agent/actionExecutor';
 import { mergeObservedIds } from '../agent/minimizeToolResult';
-import { readAiOrderSessionId, useAiOrderStore } from '../store/aiOrderStore';
+import {
+  readAiOrderSessionId,
+  useAiOrderStore,
+  useAiPurchaseOrderDocumentHandoffStore,
+} from '../store/aiOrderStore';
 
 const FALLBACK_MAX_STEPS = 12;
 
@@ -173,12 +177,20 @@ export function useAiOrderAgent(): UseAiOrderAgentResult {
         }
 
         const stopCall = response.calls.find(
-          (call) => call.name === 'fillOrderForm' || call.name === 'askUser',
+          (call) =>
+            call.name === 'fillOrderForm' ||
+            call.name === 'fillPurchaseOrderDocumentForm' ||
+            call.name === 'askUser',
         );
         if (stopCall) {
           const execution = await executeToolCall(stopCall, observedRef.current, controller.signal);
           mergeObservedIds(observedRef.current, execution.observed);
           if (execution.stop?.draft) useAiOrderStore.getState().setDraft(execution.stop.draft);
+          if (execution.stop?.purchaseDocumentDraft) {
+            useAiPurchaseOrderDocumentHandoffStore
+              .getState()
+              .setDraft(execution.stop.purchaseDocumentDraft);
+          }
           if (execution.stop?.question) {
             useAiOrderStore.getState().setPendingQuestion(execution.stop.question);
           }
@@ -229,7 +241,13 @@ export function useAiOrderAgent(): UseAiOrderAgentResult {
       const controller = new AbortController();
       abortRef.current = controller;
       try {
-        await runLoop({ requestId, input }, controller);
+        const pageContext = window.location.pathname.startsWith('/purchase-documents/')
+          ? '画面コンテキスト：現在、発注書作成画面を開いています。既存発注の内容を左側へ反映する依頼では、必要なDB情報を確認後、fillPurchaseOrderDocumentFormを使ってください。'
+          : '';
+        await runLoop(
+          { requestId, input: pageContext ? `${pageContext}\n\n担当者入力：${input}` : input },
+          controller,
+        );
       } catch (error) {
         if (isAbortError(error)) {
           useAiOrderStore.getState().setStatus('cancelled');

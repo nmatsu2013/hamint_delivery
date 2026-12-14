@@ -89,4 +89,36 @@ describe('AI受注の共通Zodスキーマ', () => {
       toolCallSchema.safeParse({ id: 'c1', name: 'fillOrderForm', args: withoutDraftId }).success,
     ).toBe(false);
   });
+
+  it('fillPurchaseOrderDocumentFormは発注書の明細を検証する', () => {
+    const args = {
+      sourcePurchaseOrderNo: 'po261211-02',
+      supplierName: 'MINPLUS',
+      orderDate: '2026-12-11',
+      shippingDate: '2026-12-18',
+      currency: 'KRW',
+      lines: [
+        {
+          productCode: 'A-1-009',
+          productName: 'Fiora thread PDO Cog 360 USP1',
+          quantity: 4,
+          unitPrice: 13600,
+        },
+      ],
+    };
+    expect(
+      toolCallSchema.safeParse({
+        id: 'c2',
+        name: 'fillPurchaseOrderDocumentForm',
+        args,
+      }).success,
+    ).toBe(true);
+    expect(
+      toolCallSchema.safeParse({
+        id: 'c2',
+        name: 'fillPurchaseOrderDocumentForm',
+        args: { ...args, lines: [] },
+      }).success,
+    ).toBe(false);
+  });
 });

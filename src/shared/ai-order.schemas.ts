@@ -54,6 +54,38 @@ export const aiOrderDraftModelSchema = aiOrderDraftSchema
   .omit({ draftId: true })
   .extend({ draftId: uuid.optional() });
 
+export const aiPurchaseOrderDocumentDraftSchema = z
+  .object({
+    sourcePurchaseOrderNo: z.string().trim().min(1).max(100).nullable().optional(),
+    supplierName: z.string().trim().min(1).max(300),
+    supplierContact: z.string().trim().max(300).nullable().optional(),
+    supplierTel: z.string().trim().max(100).nullable().optional(),
+    orderDate: dateString,
+    shippingDate: dateString.nullable().optional(),
+    reservationDate: dateString.nullable().optional(),
+    currency: z.string().regex(/^[A-Z]{3}$/, '通貨は3文字の英大文字で入力してください'),
+    recipientCompany: z.string().trim().max(300).nullable().optional(),
+    recipientName: z.string().trim().max(300).nullable().optional(),
+    recipientAddress: z.string().trim().max(1000).nullable().optional(),
+    recipientTel: z.string().trim().max(100).nullable().optional(),
+    note: z.string().max(2000).nullable().optional(),
+    lines: z
+      .array(
+        z
+          .object({
+            productName: z.string().trim().min(1).max(500),
+            productCode: z.string().trim().max(200).nullable().optional(),
+            quantity: z.number().positive().max(999_999_999),
+            unitPrice: z.number().min(0).max(1_000_000_000_000),
+            lineNote: z.string().max(1000).nullable().optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(15),
+  })
+  .strict();
+
 const searchArgsSchema = z
   .object({
     keyword: z.string().trim().min(1).max(100),
@@ -100,6 +132,7 @@ export const toolArgsSchemas = {
   searchProducts: searchArgsSchema,
   getPrice: priceArgsSchema,
   fillOrderForm: aiOrderDraftModelSchema,
+  fillPurchaseOrderDocumentForm: aiPurchaseOrderDocumentDraftSchema,
   askUser: askUserArgsSchema,
 } as const;
 
@@ -111,6 +144,7 @@ export const AI_ORDER_TOOL_NAMES: readonly ToolName[] = [
   'searchProducts',
   'getPrice',
   'fillOrderForm',
+  'fillPurchaseOrderDocumentForm',
   'askUser',
 ];
 
@@ -128,6 +162,7 @@ export const toolCallSchema = z.discriminatedUnion('name', [
   z.object({ id: z.string().min(1).max(200), name: z.literal('searchProducts'), args: searchArgsSchema }).strict(),
   z.object({ id: z.string().min(1).max(200), name: z.literal('getPrice'), args: priceArgsSchema }).strict(),
   z.object({ id: z.string().min(1).max(200), name: z.literal('fillOrderForm'), args: aiOrderDraftSchema }).strict(),
+  z.object({ id: z.string().min(1).max(200), name: z.literal('fillPurchaseOrderDocumentForm'), args: aiPurchaseOrderDocumentDraftSchema }).strict(),
   z.object({ id: z.string().min(1).max(200), name: z.literal('askUser'), args: askUserArgsSchema }).strict(),
 ]);
 
@@ -206,6 +241,7 @@ export const aiChatMessageSchema = z
         'searchProducts',
         'getPrice',
         'fillOrderForm',
+        'fillPurchaseOrderDocumentForm',
         'askUser',
       ])
       .optional(),

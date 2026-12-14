@@ -1,4 +1,5 @@
 import type {
+  AiPurchaseOrderDocumentDraft,
   AiOrderDraft,
   ObservedIds,
   PendingQuestion,
@@ -25,7 +26,11 @@ export interface ToolExecution {
   result: ToolResult;
   observed: Partial<ObservedIds>;
   /** 下書き・質問を返す停止系Toolの実行結果 */
-  stop?: { draft?: AiOrderDraft; question?: PendingQuestion };
+  stop?: {
+    draft?: AiOrderDraft;
+    purchaseDocumentDraft?: AiPurchaseOrderDocumentDraft;
+    question?: PendingQuestion;
+  };
 }
 
 /**
@@ -76,6 +81,19 @@ export async function executeToolCall(
       });
     case 'fillOrderForm':
       return applyDraft(call, observed);
+    case 'fillPurchaseOrderDocumentForm':
+      return {
+        result: {
+          toolCallId: call.id,
+          ok: true,
+          data: {
+            applied: true,
+            sourcePurchaseOrderNo: call.args.sourcePurchaseOrderNo ?? null,
+          },
+        },
+        observed: {},
+        stop: { purchaseDocumentDraft: call.args },
+      };
     case 'askUser':
       return {
         result: { toolCallId: call.id, ok: true, data: { awaitingInput: true } },

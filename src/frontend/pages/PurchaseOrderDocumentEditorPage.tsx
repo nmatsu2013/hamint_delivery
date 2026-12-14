@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ErrorAlert, LoadingState } from '../components/elements/StateViews';
+import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/StateViews';
 import {
   createPurchaseOrderDocument,
   getPurchaseOrderDocument,
@@ -9,6 +9,7 @@ import {
 } from '../features/purchaseOrderDocuments/api/purchaseOrderDocumentsApi';
 import { todayInputValue } from '../lib/format';
 import type { PurchaseOrderDocumentPayload } from '../types/api';
+import { useAiPurchaseOrderDocumentHandoffStore } from '../features/aiOrder/store/aiOrderStore';
 
 interface EditableLine {
   key: string;
@@ -54,6 +55,10 @@ export function PurchaseOrderDocumentEditorPage() {
   const [form, setForm] = useState<PurchaseOrderDocumentPayload>(initialForm);
   const [lines, setLines] = useState<EditableLine[]>([newLine()]);
   const [error, setError] = useState<unknown>(null);
+  const [aiAppliedMessage, setAiAppliedMessage] = useState<string | null>(null);
+  const aiAppliedRef = useRef(false);
+  const aiPurchaseDocumentDraft = useAiPurchaseOrderDocumentHandoffStore((state) => state.draft);
+  const clearAiPurchaseDocumentDraft = useAiPurchaseOrderDocumentHandoffStore((state) => state.clear);
 
   const documentQuery = useQuery({
     queryKey: ['purchase-order-document', id],
@@ -63,7 +68,7 @@ export function PurchaseOrderDocumentEditorPage() {
 
   useEffect(() => {
     const document = documentQuery.data;
-    if (!document) return;
+    if (!document || aiAppliedRef.current) return;
     setForm({
       status: document.status,
       orderDate: document.orderDate,
@@ -93,6 +98,52 @@ export function PurchaseOrderDocumentEditorPage() {
       lineNote: line.lineNote ?? '',
     })));
   }, [documentQuery.data]);
+
+  useEffect(() => {
+    const draft = aiPurchaseDocumentDraft;
+    if (!draft) return;
+    aiAppliedRef.current = true;
+    setForm((current) => ({
+      ...current,
+      status: '下書き',
+      orderDate: draft.orderDate,
+      shippingDate:
+        draft.shippingDate === undefined ? current.shippingDate : draft.shippingDate,
+      reservationDate:
+        draft.reservationDate === undefined ? current.reservationDate : draft.reservationDate,
+      currency: draft.currency,
+      supplierName: draft.supplierName,
+      supplierContact:
+        draft.supplierContact === undefined ? current.supplierContact : draft.supplierContact,
+      supplierTel: draft.supplierTel === undefined ? current.supplierTel : draft.supplierTel,
+      recipientCompany:
+        draft.recipientCompany === undefined ? current.recipientCompany : draft.recipientCompany,
+      recipientName:
+        draft.recipientName === undefined ? current.recipientName : draft.recipientName,
+      recipientAddress:
+        draft.recipientAddress === undefined ? current.recipientAddress : draft.recipientAddress,
+      recipientTel:
+        draft.recipientTel === undefined ? current.recipientTel : draft.recipientTel,
+      note: draft.note === undefined ? current.note : draft.note,
+    }));
+    setLines(
+      draft.lines.map((line) => ({
+        key: crypto.randomUUID(),
+        productName: line.productName,
+        productCode: line.productCode ?? '',
+        quantity: String(line.quantity),
+        unitPrice: String(line.unitPrice),
+        lineNote: line.lineNote ?? '',
+      })),
+    );
+    setError(null);
+    setAiAppliedMessage(
+      draft.sourcePurchaseOrderNo
+        ? `発注 ${draft.sourcePurchaseOrderNo} の内容をAIから反映しました。内容を確認して保存してください。`
+        : 'AIから発注内容を反映しました。内容を確認して保存してください。',
+    );
+    clearAiPurchaseDocumentDraft();
+  }, [aiPurchaseDocumentDraft, clearAiPurchaseDocumentDraft]);
 
   const totalAmount = useMemo(
     () => lines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0), 0),
@@ -151,6 +202,9 @@ export function PurchaseOrderDocumentEditorPage() {
       </div>
       {documentQuery.isError ? <ErrorAlert error={documentQuery.error} /> : null}
       {error ? <ErrorAlert error={error} /> : null}
+      {aiAppliedMessage ? (
+        <SuccessAlert message={aiAppliedMessage} onDismiss={() => setAiAppliedMessage(null)} />
+      ) : null}
 
       <section className="purchase-document-sheet" aria-label="発注書入力フォーム">
         <div className="purchase-document-title-row">

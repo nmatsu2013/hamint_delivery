@@ -169,6 +169,53 @@ export const AI_ORDER_TOOL_DEFINITIONS = [
   {
     type: 'function',
     function: {
+      name: 'fillPurchaseOrderDocumentForm',
+      description:
+        '発注書作成画面の左側フォームへ、既存発注データを下書きとして反映する。' +
+        '発注番号をinspectBusinessSchemaとqueryBusinessDatabaseで確認した後だけ呼び出す。' +
+        'purchase_orders.promised_dateはshippingDateへ、発注明細の商品名・商品コード・数量・仕入単価はlinesへ設定する。DBへの登録は行わない。',
+      parameters: {
+        type: 'object',
+        properties: {
+          sourcePurchaseOrderNo: { type: ['string', 'null'], maxLength: 100, description: '参照元の発注番号' },
+          supplierName: { type: 'string', minLength: 1, maxLength: 300 },
+          supplierContact: { type: ['string', 'null'], maxLength: 300 },
+          supplierTel: { type: ['string', 'null'], maxLength: 100 },
+          orderDate: { type: 'string', description: 'YYYY-MM-DD' },
+          shippingDate: { type: ['string', 'null'], description: '納期予定または出荷予定。YYYY-MM-DD' },
+          reservationDate: { type: ['string', 'null'], description: '納品希望日。YYYY-MM-DD' },
+          currency: { type: 'string', pattern: '^[A-Z]{3}$' },
+          recipientCompany: { type: ['string', 'null'], maxLength: 300 },
+          recipientName: { type: ['string', 'null'], maxLength: 300 },
+          recipientAddress: { type: ['string', 'null'], maxLength: 1000 },
+          recipientTel: { type: ['string', 'null'], maxLength: 100 },
+          note: { type: ['string', 'null'], maxLength: 2000 },
+          lines: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 15,
+            items: {
+              type: 'object',
+              properties: {
+                productName: { type: 'string', minLength: 1, maxLength: 500 },
+                productCode: { type: ['string', 'null'], maxLength: 200 },
+                quantity: { type: 'number', exclusiveMinimum: 0, maximum: 999999999 },
+                unitPrice: { type: 'number', minimum: 0, maximum: 1000000000000 },
+                lineNote: { type: ['string', 'null'], maxLength: 1000 },
+              },
+              required: ['productName', 'quantity', 'unitPrice'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['supplierName', 'orderDate', 'currency', 'lines'],
+        additionalProperties: false,
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
       name: 'askUser',
       description:
         '顧客・商品・配送先・数量・単位・受注方法に曖昧さがある場合に、担当者へ質問する。候補があればchoicesに列挙する。',
