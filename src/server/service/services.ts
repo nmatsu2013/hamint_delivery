@@ -17,6 +17,7 @@ import { TraceabilityService } from './traceability.service.js';
 import { WarehouseService } from './warehouse.service.js';
 import { PaymentImportService } from './payment-import.service.js';
 import { TodoTaskService } from './todo-task.service.js';
+import { PurchaseOrderDocumentService } from './purchase-order-document.service.js';
 
 export interface Services {
   salesOrders: SalesOrderService;
@@ -35,6 +36,7 @@ export interface Services {
   orderManagement: OrderManagementService;
   paymentImports: PaymentImportService;
   todoTasks: TodoTaskService;
+  purchaseOrderDocuments: PurchaseOrderDocumentService;
   /** AI_ORDER_ENABLED=true のときだけruntimeで組み立てる。 */
   aiOrder?: AiOrderService;
   /** AI_ORDER_ENABLED=true のときだけruntimeで組み立てる読み取り専用業務DB検索。 */
@@ -62,5 +64,6 @@ export function createServices(uow: IUnitOfWork): Services {
     orderManagement: new OrderManagementService(uow),
     paymentImports: new PaymentImportService(uow,billing,masterData),
     todoTasks: new TodoTaskService(uow),
+    purchaseOrderDocuments: new PurchaseOrderDocumentService(uow),
   };
 }

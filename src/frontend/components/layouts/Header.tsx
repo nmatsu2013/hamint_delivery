@@ -9,6 +9,7 @@ const NAV_ITEMS = [
   { to: '/orders', label: '受注' },
   { to: '/billing', label: '請求・入金' },
   { to: '/purchase-orders', label: '発注' },
+  { to: '/purchase-documents', label: '発注書' },
   { to: '/imports', label: '輸入' },
   { to: '/customers', label: '顧客・医師' },
   { to: '/master', label: 'マスタ管理' },

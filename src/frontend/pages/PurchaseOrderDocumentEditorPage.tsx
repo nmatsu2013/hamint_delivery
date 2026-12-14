@@ -1,0 +1,230 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ErrorAlert, LoadingState } from '../components/elements/StateViews';
+import {
+  createPurchaseOrderDocument,
+  getPurchaseOrderDocument,
+  updatePurchaseOrderDocument,
+} from '../features/purchaseOrderDocuments/api/purchaseOrderDocumentsApi';
+import { todayInputValue } from '../lib/format';
+import type { PurchaseOrderDocumentPayload } from '../types/api';
+
+interface EditableLine {
+  key: string;
+  productName: string;
+  productCode: string;
+  quantity: string;
+  unitPrice: string;
+  lineNote: string;
+}
+
+function newLine(): EditableLine {
+  return { key: crypto.randomUUID(), productName: '', productCode: '', quantity: '1', unitPrice: '0', lineNote: '' };
+}
+
+function initialForm(): PurchaseOrderDocumentPayload {
+  return {
+    status: '下書き',
+    orderDate: todayInputValue(),
+    shippingDate: null,
+    reservationDate: null,
+    currency: 'USD',
+    supplierName: '',
+    supplierContact: null,
+    supplierTel: null,
+    recipientCompany: '',
+    recipientName: '',
+    recipientAddress: '',
+    recipientTel: '',
+    issuerName: 'HAMINT PTE. LTD.',
+    issuerContact: '',
+    issuerTel: '',
+    introduction: '下記の通り、注文いたします。',
+    note: '',
+    lines: [],
+  };
+}
+
+export function PurchaseOrderDocumentEditorPage() {
+  const { id } = useParams();
+  const editing = Boolean(id);
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [form, setForm] = useState<PurchaseOrderDocumentPayload>(initialForm);
+  const [lines, setLines] = useState<EditableLine[]>([newLine()]);
+  const [error, setError] = useState<unknown>(null);
+
+  const documentQuery = useQuery({
+    queryKey: ['purchase-order-document', id],
+    queryFn: () => getPurchaseOrderDocument(id!),
+    enabled: editing,
+  });
+
+  useEffect(() => {
+    const document = documentQuery.data;
+    if (!document) return;
+    setForm({
+      status: document.status,
+      orderDate: document.orderDate,
+      shippingDate: document.shippingDate,
+      reservationDate: document.reservationDate,
+      currency: document.currency,
+      supplierName: document.supplierName,
+      supplierContact: document.supplierContact,
+      supplierTel: document.supplierTel,
+      recipientCompany: document.recipientCompany,
+      recipientName: document.recipientName,
+      recipientAddress: document.recipientAddress,
+      recipientTel: document.recipientTel,
+      issuerName: document.issuerName,
+      issuerContact: document.issuerContact,
+      issuerTel: document.issuerTel,
+      introduction: document.introduction,
+      note: document.note,
+      lines: [],
+    });
+    setLines(document.lines.map((line) => ({
+      key: line.id,
+      productName: line.productName,
+      productCode: line.productCode ?? '',
+      quantity: String(line.quantity),
+      unitPrice: String(line.unitPrice),
+      lineNote: line.lineNote ?? '',
+    })));
+  }, [documentQuery.data]);
+
+  const totalAmount = useMemo(
+    () => lines.reduce((sum, line) => sum + (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0), 0),
+    [lines],
+  );
+  const money = (amount: number) => new Intl.NumberFormat('ja-JP', { style: 'currency', currency: form.currency || 'JPY' }).format(amount);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const validLines = lines.filter((line) => line.productName.trim());
+      if (!form.supplierName.trim()) throw new Error('宛先を入力してください');
+      if (!form.issuerName.trim()) throw new Error('発行元を入力してください');
+      if (validLines.length === 0) throw new Error('明細を1件以上入力してください');
+      const payload: PurchaseOrderDocumentPayload = {
+        ...form,
+        currency: form.currency.toUpperCase(),
+        lines: validLines.map((line) => ({
+          productName: line.productName.trim(),
+          productCode: line.productCode.trim() || null,
+          quantity: Number(line.quantity),
+          unitPrice: Number(line.unitPrice),
+          lineNote: line.lineNote.trim() || null,
+        })),
+      };
+      if (payload.lines.some((line) => !Number.isFinite(line.quantity) || line.quantity <= 0)) throw new Error('数量は0より大きい値を入力してください');
+      if (payload.lines.some((line) => !Number.isFinite(line.unitPrice) || line.unitPrice < 0)) throw new Error('単価は0以上で入力してください');
+      return editing ? updatePurchaseOrderDocument(id!, payload) : createPurchaseOrderDocument(payload);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['purchase-order-documents'] });
+      navigate('/purchase-documents');
+    },
+    onError: (caught) => setError(caught),
+  });
+
+  const updateLine = (index: number, partial: Partial<EditableLine>) => {
+    setLines((current) => current.map((line, lineIndex) => lineIndex === index ? { ...line, ...partial } : line));
+  };
+
+  if (editing && documentQuery.isLoading) return <main className="page"><LoadingState /></main>;
+
+  return (
+    <main className="page purchase-document-editor-page">
+      <div className="purchase-document-editor-toolbar">
+        <div>
+          <div className="eyebrow">PURCHASE ORDER</div>
+          <h1 className="page-title">{editing ? '発注書を編集' : '発注書を新規作成'}</h1>
+          <p className="page-description">各項目を入力して保存してください。金額は自動計算されます。</p>
+        </div>
+        <div className="btn-row">
+          <Link className="btn btn-secondary" to="/purchase-documents">キャンセル</Link>
+          <button type="button" className="btn btn-primary" disabled={saveMutation.isPending} onClick={() => { setError(null); saveMutation.mutate(); }}>
+            {saveMutation.isPending ? '保存中…' : '保存する'}
+          </button>
+        </div>
+      </div>
+      {documentQuery.isError ? <ErrorAlert error={documentQuery.error} /> : null}
+      {error ? <ErrorAlert error={error} /> : null}
+
+      <section className="purchase-document-sheet" aria-label="発注書入力フォーム">
+        <div className="purchase-document-title-row">
+          <div className="purchase-document-title">発 注 書</div>
+          <div className="purchase-document-number">
+            <span>発注書番号</span>
+            <strong>{documentQuery.data?.documentNo ?? '保存時に自動採番'}</strong>
+          </div>
+        </div>
+
+        <div className="purchase-document-parties">
+          <div className="purchase-document-party-block">
+            <label>宛先 <em>必須</em><input value={form.supplierName} placeholder="〇〇株式会社 御中" onChange={(e) => setForm({ ...form, supplierName: e.target.value })} /></label>
+            <label>ご担当者<input value={form.supplierContact ?? ''} placeholder="ご担当者名" onChange={(e) => setForm({ ...form, supplierContact: e.target.value })} /></label>
+            <label>電話番号<input value={form.supplierTel ?? ''} placeholder="00-0000-0000" onChange={(e) => setForm({ ...form, supplierTel: e.target.value })} /></label>
+          </div>
+          <div className="purchase-document-party-block issuer">
+            <label>発行元 <em>必須</em><input value={form.issuerName} onChange={(e) => setForm({ ...form, issuerName: e.target.value })} /></label>
+            <label>担当者<input value={form.issuerContact ?? ''} placeholder="担当者名" onChange={(e) => setForm({ ...form, issuerContact: e.target.value })} /></label>
+            <label>電話番号<input value={form.issuerTel ?? ''} placeholder="00-0000-0000" onChange={(e) => setForm({ ...form, issuerTel: e.target.value })} /></label>
+          </div>
+        </div>
+
+        <div className="purchase-document-date-grid">
+          <label>発注日<input type="date" value={form.orderDate} onChange={(e) => setForm({ ...form, orderDate: e.target.value })} /></label>
+          <label>出荷予定日<input type="date" value={form.shippingDate ?? ''} onChange={(e) => setForm({ ...form, shippingDate: e.target.value || null })} /></label>
+          <label>納品希望日<input type="date" value={form.reservationDate ?? ''} onChange={(e) => setForm({ ...form, reservationDate: e.target.value || null })} /></label>
+          <label>通貨<input value={form.currency} maxLength={3} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></label>
+          <label>状態<select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as '下書き' | '確定' })}><option>下書き</option><option>確定</option></select></label>
+        </div>
+
+        <div className="purchase-document-delivery">
+          <div className="purchase-document-section-label">納品先</div>
+          <div className="purchase-document-delivery-fields">
+            <label>会社・クリニック名<input value={form.recipientCompany ?? ''} onChange={(e) => setForm({ ...form, recipientCompany: e.target.value })} /></label>
+            <label>受取人<input value={form.recipientName ?? ''} onChange={(e) => setForm({ ...form, recipientName: e.target.value })} /></label>
+            <label className="wide">住所<textarea rows={2} value={form.recipientAddress ?? ''} onChange={(e) => setForm({ ...form, recipientAddress: e.target.value })} /></label>
+            <label>電話番号<input value={form.recipientTel ?? ''} onChange={(e) => setForm({ ...form, recipientTel: e.target.value })} /></label>
+          </div>
+        </div>
+
+        <label className="purchase-document-introduction"><input value={form.introduction} onChange={(e) => setForm({ ...form, introduction: e.target.value })} /></label>
+
+        <div className="purchase-document-lines-wrap">
+          <table className="purchase-document-lines">
+            <thead><tr><th>No.</th><th>品名・仕様</th><th>品番</th><th>数量</th><th>単価（{form.currency}）</th><th>金額（{form.currency}）</th><th aria-label="削除" /></tr></thead>
+            <tbody>
+              {lines.map((line, index) => (
+                <tr key={line.key}>
+                  <td>{index + 1}</td>
+                  <td><input aria-label={`${index + 1}行目の品名`} value={line.productName} placeholder="品名を入力" onChange={(e) => updateLine(index, { productName: e.target.value })} /><input className="line-note" aria-label={`${index + 1}行目の仕様`} value={line.lineNote} placeholder="仕様・補足" onChange={(e) => updateLine(index, { lineNote: e.target.value })} /></td>
+                  <td><input aria-label={`${index + 1}行目の品番`} value={line.productCode} onChange={(e) => updateLine(index, { productCode: e.target.value })} /></td>
+                  <td><input aria-label={`${index + 1}行目の数量`} type="number" min="0.01" step="0.01" value={line.quantity} onChange={(e) => updateLine(index, { quantity: e.target.value })} /></td>
+                  <td><input aria-label={`${index + 1}行目の単価`} type="number" min="0" step="0.01" value={line.unitPrice} onChange={(e) => updateLine(index, { unitPrice: e.target.value })} /></td>
+                  <td className="line-amount">{money((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0))}</td>
+                  <td><button type="button" className="purchase-document-remove-line" disabled={lines.length === 1} aria-label={`${index + 1}行目を削除`} onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}>×</button></td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot><tr><th colSpan={5}>合計</th><td>{money(totalAmount)}</td><td /></tr></tfoot>
+          </table>
+        </div>
+        <button type="button" className="purchase-document-add-line" disabled={lines.length >= 15} onClick={() => setLines((current) => [...current, newLine()])}>＋ 明細を追加</button>
+
+        <div className="purchase-document-note">
+          <div className="purchase-document-section-label">備考</div>
+          <textarea rows={4} value={form.note ?? ''} placeholder="配送方法、請求方法、その他の連絡事項を入力" onChange={(e) => setForm({ ...form, note: e.target.value })} />
+        </div>
+      </section>
+
+      <div className="purchase-document-bottom-actions">
+        <Link className="btn btn-secondary" to="/purchase-documents">キャンセル</Link>
+        <button type="button" className="btn btn-primary" disabled={saveMutation.isPending} onClick={() => { setError(null); saveMutation.mutate(); }}>{saveMutation.isPending ? '保存中…' : '保存する'}</button>
+      </div>
+    </main>
+  );
+}

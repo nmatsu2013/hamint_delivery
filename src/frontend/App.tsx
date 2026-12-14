@@ -15,6 +15,8 @@ import { BillingPage } from './pages/BillingPage';
 import { MasterPage } from './pages/MasterPage';
 import { CustomerCreatePage, CustomerProfilePage, CustomersPage, DoctorProfilePage } from './pages/MedicalProfilesPage';
 import { TodoPage } from './pages/TodoPage';
+import { PurchaseOrderDocumentsPage } from './pages/PurchaseOrderDocumentsPage';
+import { PurchaseOrderDocumentEditorPage } from './pages/PurchaseOrderDocumentEditorPage';
 
 export default function App() {
   const token = useAuthStore((state) => state.token);
@@ -49,6 +51,9 @@ export default function App() {
         <Route path="/orders/new" element={<CreateSalesOrderPage />} />
         <Route path="/orders/:id" element={<OrderDetailPage />} />
         <Route path="/purchase-orders" element={<PurchaseOrdersPage />} />
+        <Route path="/purchase-documents" element={<PurchaseOrderDocumentsPage />} />
+        <Route path="/purchase-documents/new" element={<PurchaseOrderDocumentEditorPage />} />
+        <Route path="/purchase-documents/:id" element={<PurchaseOrderDocumentEditorPage />} />
         <Route path="/imports" element={<ImportsPage />} />
         <Route path="/warehouse" element={<Navigate to="/purchase-orders" replace />} />
         <Route path="/billing" element={<BillingPage />} />

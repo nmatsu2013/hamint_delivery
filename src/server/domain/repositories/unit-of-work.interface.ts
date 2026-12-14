@@ -16,6 +16,7 @@ import type { IOrderStatusNoteRepository } from './order-status-note.repository.
 import type { IQuotationRepository } from './quotation.repository.interface.js';
 import type { IPaymentImportRepository } from './payment-import.repository.interface.js';
 import type { ITodoTaskRepository } from './todo-task.repository.interface.js';
+import type { IPurchaseOrderDocumentRepository } from './purchase-order-document.repository.interface.js';
 
 export interface RepositoryContext {
   salesOrders: ISalesOrderRepository;
@@ -35,6 +36,7 @@ export interface RepositoryContext {
   orderManagement: IOrderManagementRepository;
   paymentImports: IPaymentImportRepository;
   todoTasks: ITodoTaskRepository;
+  purchaseOrderDocuments: IPurchaseOrderDocumentRepository;
 }
 
 /**

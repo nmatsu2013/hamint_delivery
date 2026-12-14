@@ -23,6 +23,7 @@ import { createPaymentImportRoutes } from './payment-import.handler.js';
 import { createTodoTaskRoutes } from './todo-task.handler.js';
 import { createAiOrderRoutes } from './ai-order.handler.js';
 import { createAiBusinessDataRoutes } from './ai-business-data.handler.js';
+import { createPurchaseOrderDocumentRoutes } from './purchase-order-document.handler.js';
 
 export function createApp(services: Services, env: Env): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -68,6 +69,7 @@ export function createApp(services: Services, env: Env): Hono<AppEnv> {
   app.route('/api/dashboard', createDashboardRoutes(services));
   app.route('/api/sales-orders', createSalesOrderRoutes(services));
   app.route('/api/purchase-orders', createPurchaseOrderRoutes(services));
+  app.route('/api/purchase-order-documents', createPurchaseOrderDocumentRoutes(services));
   app.route('/api/shipments', createShipmentRoutes(services));
   app.route('/api/lots', createLotRoutes(services));
   app.route('/api/invoices', createInvoiceRoutes(services));
