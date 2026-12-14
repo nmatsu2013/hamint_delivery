@@ -23,3 +23,29 @@
 .todo-order-picker-state{padding:18px;text-align:center;color:#627287;font-size:12px}
 .todo-order-picker-state.error{color:#a72525}
 @media(max-width:720px){.todo-order-lookup-row{grid-template-columns:1fr 1fr}.todo-order-lookup-row input,.todo-order-summary{grid-column:1/-1}.todo-order-summary{grid-row:3}}
+
+/* Keep every task column, especially the completion action, inside the board. */
+.todo-table-wrap{width:100%;overflow-x:auto}
+.todo-table{width:100%;min-width:0}
+.todo-table th{padding-left:6px;padding-right:6px}
+.todo-table td{min-width:0;padding-left:6px;padding-right:6px}
+.todo-table th:nth-child(1),.todo-table td:nth-child(1){width:7%}
+.todo-table th:nth-child(2),.todo-table td:nth-child(2){width:9%}
+.todo-table th:nth-child(3),.todo-table td:nth-child(3){width:6%}
+.todo-table th:nth-child(4),.todo-table td:nth-child(4){width:6%}
+.todo-table th:nth-child(5),.todo-table td:nth-child(5){width:4%}
+.todo-table th:nth-child(6),.todo-table td:nth-child(6){width:10%}
+.todo-table th:nth-child(7),.todo-table td:nth-child(7){width:17%}
+.todo-table th:nth-child(8),.todo-table td:nth-child(8){width:9%}
+.todo-table th:nth-child(9),.todo-table td:nth-child(9){width:15%}
+.todo-table th:nth-child(10),.todo-table td:nth-child(10){width:8%}
+.todo-table th:nth-child(11),.todo-table td:nth-child(11){width:9%;padding-left:5px;padding-right:5px}
+.todo-complete-button{width:100%;min-width:0;padding-left:5px;padding-right:5px}
+
+@media(max-width:1500px){
+  .todo-page{padding-left:20px;padding-right:20px}
+  .todo-table{font-size:11px}
+  .todo-table th,.todo-table td{padding-left:4px;padding-right:4px}
+  .todo-table th:nth-child(11),.todo-table td:nth-child(11){padding-left:3px;padding-right:3px}
+  .todo-complete-button{padding-left:3px;padding-right:3px;font-size:11px}
+}
