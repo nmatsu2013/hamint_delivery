@@ -9,7 +9,11 @@ import {
 } from '../features/purchaseOrderDocuments/api/purchaseOrderDocumentsApi';
 import { todayInputValue } from '../lib/format';
 import type { PurchaseOrderDocumentPayload } from '../types/api';
-import { useAiPurchaseOrderDocumentHandoffStore } from '../features/aiOrder/store/aiOrderStore';
+import { completeAiOrder } from '../features/aiOrder/api/aiOrderApi';
+import {
+  useAiOrderStore,
+  useAiPurchaseOrderDocumentHandoffStore,
+} from '../features/aiOrder/store/aiOrderStore';
 
 interface EditableLine {
   key: string;
@@ -172,8 +176,24 @@ export function PurchaseOrderDocumentEditorPage() {
       if (payload.lines.some((line) => !Number.isFinite(line.unitPrice) || line.unitPrice < 0)) throw new Error('単価は0以上で入力してください');
       return editing ? updatePurchaseOrderDocument(id!, payload) : createPurchaseOrderDocument(payload);
     },
-    onSuccess: () => {
+    onSuccess: async (document) => {
       void queryClient.invalidateQueries({ queryKey: ['purchase-order-documents'] });
+      const aiOrder = useAiOrderStore.getState();
+      if (aiAppliedRef.current && aiOrder.sessionId && aiOrder.status === 'awaiting_approval') {
+        aiOrder.setOrderResult(document.id, document.documentNo);
+        aiOrder.setStatus('completed');
+        try {
+          const snapshot = await completeAiOrder({
+            sessionId: aiOrder.sessionId,
+            orderId: document.id,
+            orderNo: document.documentNo,
+          });
+          useAiOrderStore.getState().hydrate(snapshot);
+        } catch {
+          // 発注書の保存は完了しているため、画面上は完了状態を維持する。
+          useAiOrderStore.getState().setStatus('completed');
+        }
+      }
       navigate('/purchase-documents');
     },
     onError: (caught) => setError(caught),
