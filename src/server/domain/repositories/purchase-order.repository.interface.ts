@@ -8,6 +8,9 @@ import type {
 
 export interface PurchaseOrderListParams {
   status?: string;
+  customerId?: string;
+  orderDateFrom?: string;
+  orderDateTo?: string;
   limit: number;
   offset: number;
 }

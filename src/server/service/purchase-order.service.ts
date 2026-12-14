@@ -25,6 +25,9 @@ import {
 
 export interface PurchaseOrderListQuery {
   status?: string;
+  customerId?: string;
+  orderDateFrom?: string;
+  orderDateTo?: string;
   limit?: number;
   offset?: number;
 }
@@ -36,7 +39,14 @@ export class PurchaseOrderService {
     const limit = clampPageSize(query.limit);
     const offset = parseOffset(query.offset);
     const status = query.status ? normalizePurchaseOrderStatus(query.status) : undefined;
-    const result = await this.uow.repos.purchaseOrders.list({ status, limit, offset });
+    const result = await this.uow.repos.purchaseOrders.list({
+      status,
+      customerId: query.customerId,
+      orderDateFrom: query.orderDateFrom,
+      orderDateTo: query.orderDateTo,
+      limit,
+      offset,
+    });
     return { ...result, limit, offset };
   }
 

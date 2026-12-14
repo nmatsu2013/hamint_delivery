@@ -41,6 +41,10 @@
 .todo-table th:nth-child(10),.todo-table td:nth-child(10){width:8%}
 .todo-table th:nth-child(11),.todo-table td:nth-child(11){width:9%;padding-left:5px;padding-right:5px}
 .todo-complete-button{width:100%;min-width:0;padding-left:5px;padding-right:5px}
+.todo-table th:nth-child(11),.todo-table td:nth-child(11){width:14%}
+.todo-row-actions{display:flex;align-items:center;justify-content:flex-end;gap:5px;white-space:nowrap}
+.todo-row-actions .btn{min-width:0;padding-left:8px;padding-right:8px}
+.todo-row-actions .todo-complete-button{flex:1 1 auto;width:auto}
 
 @media(max-width:1500px){
   .todo-page{padding-left:20px;padding-right:20px}

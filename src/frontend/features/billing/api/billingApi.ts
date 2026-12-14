@@ -4,6 +4,9 @@ import type { Invoice, InvoiceAmountHistory, InvoiceSummary, ListResponse } from
 export function getInvoices(
   params: {
     status?: string;
+    customerId?: string;
+    orderDateFrom?: string;
+    orderDateTo?: string;
     invoiceType?: 'per_order' | 'monthly';
     billingMonth?: string;
     unsent?: boolean;
@@ -13,6 +16,9 @@ export function getInvoices(
 ) {
   const query = new URLSearchParams();
   if (params.status) query.set('status', params.status);
+  if (params.customerId) query.set('customerId', params.customerId);
+  if (params.orderDateFrom) query.set('orderDateFrom', params.orderDateFrom);
+  if (params.orderDateTo) query.set('orderDateTo', params.orderDateTo);
   if (params.invoiceType) query.set('invoiceType', params.invoiceType);
   if (params.billingMonth) query.set('billingMonth', params.billingMonth);
   if (params.unsent !== undefined) query.set('unsent', String(params.unsent));

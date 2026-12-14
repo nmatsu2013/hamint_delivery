@@ -1368,6 +1368,12 @@ table.data-table tbody tr[aria-selected='true']:hover {
 }
 
 .list-filter-field input[type='search'] { width: 240px; }
+.list-filter-date-range > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.list-filter-date-range input[type='date'] { width: 138px; }
 
 .list-filter-field input:not([type='checkbox']):focus,
 .list-filter-field select:focus {
@@ -3350,9 +3356,9 @@ select:not([multiple]) {
   font-size: 17px;
 }
 .billing-inline-search {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
   flex: 1 1 auto;
-  grid-template-columns: minmax(180px, 1.2fr) minmax(130px, .72fr) minmax(150px, .9fr) minmax(120px, .62fr) auto;
   align-items: flex-end;
   gap: 9px;
   padding: 0;
@@ -3362,16 +3368,19 @@ select:not([multiple]) {
 }
 .billing-inline-search > label {
   display: grid;
+  flex: 1 1 130px;
   gap: 3px;
 }
-.billing-inline-search > label > span:first-child {
+.billing-inline-search > label > span:first-child,
+.billing-order-date-filter > span:first-child {
   color: var(--text-main);
   font-size: 10px;
   font-weight: 700;
 }
 .billing-inline-search select,
 .billing-inline-search input[type='text'],
-.billing-inline-search input[type='month'] {
+.billing-inline-search input[type='month'],
+.billing-inline-search input[type='date'] {
   width: 100%;
   min-width: 0;
   min-height: 34px;
@@ -3386,10 +3395,23 @@ select:not([multiple]) {
 }
 .billing-inline-search select:focus,
 .billing-inline-search input[type='text']:focus,
-.billing-inline-search input[type='month']:focus {
+.billing-inline-search input[type='month']:focus,
+.billing-inline-search input[type='date']:focus {
   box-shadow: 0 0 0 3px rgba(0, 164, 151, .12);
 }
 .billing-inline-search .billing-inline-unsent { min-width: 104px; }
+.billing-inline-search .billing-filter-customer { flex-basis: 180px; }
+.billing-order-date-filter {
+  display: grid;
+  flex: 2 1 295px;
+  gap: 3px;
+}
+.billing-order-date-filter > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.billing-order-date-filter input { flex: 1 1 0; }
 .billing-inline-search .list-filter-checkbox {
   min-height: 34px;
   padding: 5px 10px;
@@ -3406,6 +3428,7 @@ select:not([multiple]) {
 }
 .billing-inline-search-actions {
   display: flex;
+  flex: 0 0 auto;
   align-items: center;
   gap: 7px;
 }

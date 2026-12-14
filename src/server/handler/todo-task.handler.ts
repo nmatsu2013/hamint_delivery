@@ -31,5 +31,10 @@ export function createTodoTaskRoutes(services: Services): Hono<AppEnv> {
     const input = await parseJson(c, CompletionSchema);
     return c.json(await services.todoTasks.setCompleted(id, input.completed, c.get('actor')));
   });
+  routes.patch('/:id', async (c) => {
+    const id = requireUuid(c.req.param('id'), 'TODO');
+    const input = await parseJson(c, CreateTodoSchema);
+    return c.json(await services.todoTasks.update(id, input, c.get('actor')));
+  });
   return routes;
 }

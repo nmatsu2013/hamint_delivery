@@ -40,6 +40,9 @@ import {
 
 export interface InvoiceListQuery {
   status?: string;
+  customerId?: string;
+  orderDateFrom?: string;
+  orderDateTo?: string;
   invoiceType?: InvoiceType;
   billingMonth?: string;
   unsent?: boolean;
@@ -56,6 +59,9 @@ export class BillingService {
     const status = query.status ? normalizeInvoiceStatus(query.status) : undefined;
     const result = await this.uow.repos.invoices.list({
       status,
+      customerId: query.customerId,
+      orderDateFrom: query.orderDateFrom,
+      orderDateTo: query.orderDateTo,
       invoiceType: query.invoiceType,
       billingMonth: query.billingMonth,
       unsent: query.unsent,

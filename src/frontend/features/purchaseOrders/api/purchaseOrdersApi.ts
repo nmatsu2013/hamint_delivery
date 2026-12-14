@@ -7,6 +7,9 @@ import type {
 
 export interface PurchaseOrderQuery {
   status?: string;
+  customerId?: string;
+  orderDateFrom?: string;
+  orderDateTo?: string;
   limit?: number;
   offset?: number;
 }
@@ -14,6 +17,9 @@ export interface PurchaseOrderQuery {
 export function getPurchaseOrders(query: PurchaseOrderQuery = {}) {
   const params = new URLSearchParams();
   if (query.status) params.set('status', query.status);
+  if (query.customerId) params.set('customerId', query.customerId);
+  if (query.orderDateFrom) params.set('orderDateFrom', query.orderDateFrom);
+  if (query.orderDateTo) params.set('orderDateTo', query.orderDateTo);
   if (query.limit) params.set('limit', String(query.limit));
   if (query.offset) params.set('offset', String(query.offset));
   const suffix = params.toString() ? `?${params.toString()}` : '';

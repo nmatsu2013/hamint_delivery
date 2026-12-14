@@ -12,6 +12,9 @@ import type { InvoiceType, PaymentStatus } from '../entities/status.js';
 
 export interface InvoiceListParams {
   status?: string;
+  customerId?: string;
+  orderDateFrom?: string;
+  orderDateTo?: string;
   invoiceType?: InvoiceType;
   billingMonth?: string;
   unsent?: boolean;

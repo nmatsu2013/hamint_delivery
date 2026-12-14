@@ -505,6 +505,30 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       values.push(params.status);
       conditions.push(`inv.status = $${values.length}`);
     }
+    if (params.customerId) {
+      values.push(params.customerId);
+      conditions.push(`inv.customer_id = $${values.length}`);
+    }
+    if (params.orderDateFrom) {
+      values.push(params.orderDateFrom);
+      conditions.push(`exists (
+        select 1 from invoice_lines filter_il
+        join sales_order_lines filter_sol on filter_sol.id = filter_il.sales_order_line_id and filter_sol.is_active
+        join sales_orders filter_so on filter_so.id = filter_sol.sales_order_id and filter_so.is_active
+        where filter_il.invoice_id = inv.id and filter_il.is_active
+          and filter_so.order_date >= $${values.length}
+      )`);
+    }
+    if (params.orderDateTo) {
+      values.push(params.orderDateTo);
+      conditions.push(`exists (
+        select 1 from invoice_lines filter_il
+        join sales_order_lines filter_sol on filter_sol.id = filter_il.sales_order_line_id and filter_sol.is_active
+        join sales_orders filter_so on filter_so.id = filter_sol.sales_order_id and filter_so.is_active
+        where filter_il.invoice_id = inv.id and filter_il.is_active
+          and filter_so.order_date <= $${values.length}
+      )`);
+    }
     if (params.invoiceType) {
       values.push(params.invoiceType);
       conditions.push(`inv.invoice_type = $${values.length}`);

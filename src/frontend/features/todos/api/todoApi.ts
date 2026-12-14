@@ -11,8 +11,10 @@ export interface TodoTask {
   status:'open'|'completed'; completionKind:'manual'|'auto'|null; completedAt:string|null;
 }
 export interface TodoList { businessDate:string; items:TodoTask[]; }
+export interface SaveTodoPayload {process:TodoProcess;taskKind:TodoTaskKind;title:string;detail?:string;messageSender?:string;messageRecipient?:string;dueDate:string;dueTime?:string;customerId?:string;salesOrderId?:string}
 
 export function getTodos(){return api.get<TodoList>('/todos')}
-export function createTodo(payload:{process:TodoProcess;taskKind:TodoTaskKind;title:string;detail?:string;messageSender?:string;messageRecipient?:string;dueDate:string;dueTime?:string;customerId?:string;salesOrderId?:string}){return api.post<TodoTask>('/todos',payload)}
+export function createTodo(payload:SaveTodoPayload){return api.post<TodoTask>('/todos',payload)}
+export function updateTodo(id:string,payload:SaveTodoPayload){return api.patch<TodoTask>(`/todos/${id}`,payload)}
 export function regenerateTodos(){return api.post<TodoList>('/todos/regenerate',{})}
 export function setTodoCompleted(id:string,completed:boolean){return api.patch<TodoTask>(`/todos/${id}/completion`,{completed})}

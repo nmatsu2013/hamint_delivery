@@ -121,7 +121,8 @@ export class PgTodoTaskRepository implements ITodoTaskRepository {
           status=case when $17::boolean or todo_tasks.completion_kind='auto' then 'open' else todo_tasks.status end,
           completion_kind=case when $17::boolean or todo_tasks.completion_kind='auto' then null else todo_tasks.completion_kind end,
           completed_at=case when $17::boolean or todo_tasks.completion_kind='auto' then null else todo_tasks.completed_at end,
-          completed_by=case when $17::boolean or todo_tasks.completion_kind='auto' then null else todo_tasks.completed_by end`,
+          completed_by=case when $17::boolean or todo_tasks.completion_kind='auto' then null else todo_tasks.completed_by end
+        where not todo_tasks.is_user_edited`,
         [task.dedupe_key,task.rule_code,task.process,task.title,task.detail,task.due_date,task.due_time,
          task.sales_order_id,task.purchase_order_id,task.import_application_id,task.shipment_id,
          task.customer_id,task.customer_name,task.order_no,task.product_summary,task.requested_date,reopenCompleted]);
@@ -139,6 +140,14 @@ export class PgTodoTaskRepository implements ITodoTaskRepository {
     return result.rows.map(mapTask);
   }
 
+  async findById(id: string): Promise<TodoTaskEntity | null> {
+    const result = await this.db.query<TaskRow>(
+      `select * from todo_tasks where id=$1 and is_active`,
+      [id],
+    );
+    return result.rows[0] ? mapTask(result.rows[0]) : null;
+  }
+
   async create(task: TodoTaskEntity, actorId: string): Promise<TodoTaskEntity> {
     const result = await this.db.query<TaskRow>(`insert into todo_tasks
       (id,dedupe_key,rule_code,process,task_kind,title,detail,message_sender,message_recipient,due_date,due_time,sales_order_id,
@@ -150,6 +159,18 @@ export class PgTodoTaskRepository implements ITodoTaskRepository {
       task.shipmentId,task.customerId,task.customerName,task.orderNo,task.productSummary,
       task.requestedDate,actorId]);
     return mapTask(result.rows[0]);
+  }
+
+  async update(task: TodoTaskEntity, actorId: string): Promise<TodoTaskEntity | null> {
+    const result = await this.db.query<TaskRow>(`update todo_tasks set
+      process=$2, task_kind=$3, title=$4, detail=$5, message_sender=$6, message_recipient=$7,
+      due_date=$8, due_time=$9, sales_order_id=$10, customer_id=$11, customer_name=$12,
+      order_no=$13, product_summary=$14, requested_date=$15, is_user_edited=true, updated_by=$16
+      where id=$1 and is_active returning *`,
+    [task.id,task.process,task.taskKind,task.title,task.detail,task.messageSender,task.messageRecipient,
+      task.dueDate,task.dueTime,task.salesOrderId,task.customerId,task.customerName,task.orderNo,
+      task.productSummary,task.requestedDate,actorId]);
+    return result.rows[0] ? mapTask(result.rows[0]) : null;
   }
 
   async setCompleted(id: string, completed: boolean, actorId: string): Promise<TodoTaskEntity | null> {

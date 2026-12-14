@@ -348,6 +348,36 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
       values.push(params.status);
       conditions.push(`po.status = $${values.length}`);
     }
+    if (params.customerId) {
+      values.push(params.customerId);
+      conditions.push(`exists (
+        select 1 from purchase_order_lines filter_pol
+        join sales_order_lines filter_sol on filter_sol.id = filter_pol.sales_order_line_id and filter_sol.is_active
+        join sales_orders filter_so on filter_so.id = filter_sol.sales_order_id and filter_so.is_active
+        where filter_pol.purchase_order_id = po.id and filter_pol.is_active
+          and filter_so.customer_id = $${values.length}
+      )`);
+    }
+    if (params.orderDateFrom) {
+      values.push(params.orderDateFrom);
+      conditions.push(`exists (
+        select 1 from purchase_order_lines filter_pol
+        join sales_order_lines filter_sol on filter_sol.id = filter_pol.sales_order_line_id and filter_sol.is_active
+        join sales_orders filter_so on filter_so.id = filter_sol.sales_order_id and filter_so.is_active
+        where filter_pol.purchase_order_id = po.id and filter_pol.is_active
+          and filter_so.order_date >= $${values.length}
+      )`);
+    }
+    if (params.orderDateTo) {
+      values.push(params.orderDateTo);
+      conditions.push(`exists (
+        select 1 from purchase_order_lines filter_pol
+        join sales_order_lines filter_sol on filter_sol.id = filter_pol.sales_order_line_id and filter_sol.is_active
+        join sales_orders filter_so on filter_so.id = filter_sol.sales_order_id and filter_so.is_active
+        where filter_pol.purchase_order_id = po.id and filter_pol.is_active
+          and filter_so.order_date <= $${values.length}
+      )`);
+    }
     values.push(params.limit, params.offset);
     const limitIndex = values.length - 1;
     const offsetIndex = values.length;

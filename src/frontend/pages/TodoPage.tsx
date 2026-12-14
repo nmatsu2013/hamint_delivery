@@ -1,7 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ErrorAlert, ErrorToast, LoadingState, SuccessAlert } from '../components/elements/StateViews';
-import { createTodo, getTodos, regenerateTodos, setTodoCompleted, type TodoProcess, type TodoTaskKind } from '../features/todos/api/todoApi';
+import { createTodo, getTodos, regenerateTodos, setTodoCompleted, updateTodo, type SaveTodoPayload, type TodoProcess, type TodoTask, type TodoTaskKind } from '../features/todos/api/todoApi';
 import { getCustomers } from '../features/master/api/masterApi';
 import { getSalesOrders } from '../features/salesOrders/api/salesOrdersApi';
 import type { SalesOrderSummary } from '../types/api';
@@ -19,6 +19,7 @@ export function TodoPage() {
   const [search, setSearch] = useState('');
   const [dueDate, setDueDate] = useState('');
   const [showCreate, setShowCreate] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [process, setProcess] = useState<TodoProcess>('purchase');
   const [taskKind, setTaskKind] = useState<TodoTaskKind>('message');
   const [title, setTitle] = useState('');
@@ -45,11 +46,16 @@ export function TodoPage() {
   const selectableOrders = useMemo(() => (orderListQuery.data?.items ?? []).filter(isIncompleteOrder), [orderListQuery.data]);
 
   const resetCreateForm = () => {
+    setEditingTaskId(null);
     setTaskKind('message'); setProcess('purchase'); setTitle(''); setDetail(''); setMessageSender(''); setMessageRecipient(''); setCustomerId('');
     setSalesOrderId(''); setOrderNoInput(''); setSelectedOrder(null); setShowOrderList(false);
     setTaskDueDate(todayTokyo()); setDueTime('10:00');
   };
-  const createMutation = useMutation({ mutationFn: createTodo, onSuccess: async () => { setShowCreate(false); setMessage('追加しました'); resetCreateForm(); setActionError(null); await client.invalidateQueries({ queryKey: ['todos'] }); }, onError: setActionError });
+  const saveMutation = useMutation({
+    mutationFn: (payload: SaveTodoPayload) => editingTaskId ? updateTodo(editingTaskId, payload) : createTodo(payload),
+    onSuccess: async () => { const edited = Boolean(editingTaskId); setShowCreate(false); setMessage(edited ? '更新しました' : '追加しました'); resetCreateForm(); setActionError(null); await client.invalidateQueries({ queryKey: ['todos'] }); },
+    onError: setActionError,
+  });
   const completeMutation = useMutation({ mutationFn: (id: string) => setTodoCompleted(id, true), onSuccess: async () => { setMessage('完了にしました'); setActionError(null); await client.invalidateQueries({ queryKey: ['todos'] }); }, onError: setActionError });
   const regenerateMutation = useMutation({ mutationFn: regenerateTodos, onSuccess: async () => { setMessage('タスクを自動作成しました'); setActionError(null); await client.invalidateQueries({ queryKey: ['todos'] }); }, onError: setActionError });
 
@@ -63,6 +69,12 @@ export function TodoPage() {
 
   const chooseOrder = (order: SalesOrderSummary) => {
     setSelectedOrder(order); setSalesOrderId(order.id); setOrderNoInput(order.orderNo); setCustomerId(order.customerId); setActionError(null);
+  };
+  const openEdit = (task: TodoTask) => {
+    setEditingTaskId(task.id); setProcess(task.process); setTaskKind(task.taskKind); setTitle(task.title); setDetail(task.detail ?? '');
+    setMessageSender(task.messageSender ?? ''); setMessageRecipient(task.messageRecipient ?? ''); setTaskDueDate(task.dueDate); setDueTime(task.dueTime || '10:00');
+    setCustomerId(task.customerId ?? ''); setSalesOrderId(task.salesOrderId ?? ''); setOrderNoInput(task.orderNo ?? ''); setSelectedOrder(null); setShowOrderList(false);
+    setActionError(null); setShowCreate(true);
   };
   const findOrder = async () => {
     const orderNo = orderNoInput.trim();
@@ -81,19 +93,19 @@ export function TodoPage() {
     event.preventDefault();
     if (orderNoInput.trim() && !salesOrderId) { setActionError(new Error('受注番号の右にある「探す」を押して、受注を確定してください')); return; }
     if (taskKind === 'message' && !messageSender.trim()) { setActionError(new Error('作成者を入力してください')); return; }
-    createMutation.mutate({ process, taskKind, title, detail: detail || undefined, messageSender: messageSender || undefined, messageRecipient: messageRecipient || undefined, dueDate: taskDueDate, dueTime, customerId: customerId || undefined, salesOrderId: salesOrderId || undefined });
+    saveMutation.mutate({ process, taskKind, title, detail: detail || undefined, messageSender: messageSender || undefined, messageRecipient: messageRecipient || undefined, dueDate: taskDueDate, dueTime, customerId: customerId || undefined, salesOrderId: salesOrderId || undefined });
   };
 
   return <main className="page todo-page">
     {message ? <SuccessAlert message={message} onDismiss={() => setMessage(null)} /> : null}
     {actionError ? <ErrorToast error={actionError} onDismiss={() => setActionError(null)} /> : null}
-    <section className="todo-heading"><div className="todo-heading-actions"><button type="button" className="btn btn-primary todo-create-button" onClick={() => { setActionError(null); setShowCreate(true); }}>＋ 新規作成</button><button type="button" className="btn btn-secondary todo-regenerate-button" disabled={regenerateMutation.isPending} onClick={() => regenerateMutation.mutate()}>{regenerateMutation.isPending ? 'チェック中…' : 'タスクを自動作成'}</button></div><div><div className="todo-title-line"><h1>タスク一覧</h1><strong>{items.length} 件</strong></div><p>納品希望日、受注日、発注日から、対応が必要な作業を自動で並べています。</p></div></section>
+    <section className="todo-heading"><div className="todo-heading-actions"><button type="button" className="btn btn-primary todo-create-button" onClick={() => { resetCreateForm(); setActionError(null); setShowCreate(true); }}>＋ 新規作成</button><button type="button" className="btn btn-secondary todo-regenerate-button" disabled={regenerateMutation.isPending} onClick={() => regenerateMutation.mutate()}>{regenerateMutation.isPending ? 'チェック中…' : 'タスクを自動作成'}</button></div><div><div className="todo-title-line"><h1>タスク一覧</h1><strong>{items.length} 件</strong></div><p>納品希望日、受注日、発注日から、対応が必要な作業を自動で並べています。</p></div></section>
     {query.isLoading ? <LoadingState /> : null}{query.error ? <ErrorAlert error={query.error} /> : null}
     {query.data ? <section className="card todo-board"><div className="todo-toolbar"><div className="todo-filter-row"><div className="todo-filters" role="tablist" aria-label="タスクの工程"><FilterButton active={filter === 'all'} onClick={() => setFilter('all')} label="すべて" count={items.length} />{(['purchase', 'import_delivery', 'billing_payment'] as TodoProcess[]).map((item) => <FilterButton key={item} active={filter === item} onClick={() => setFilter(item)} label={PROCESS_LABEL[item]} count={items.filter((task) => task.process === item).length} />)}</div><label className="todo-action-filter"><span>やること</span><select value={actionFilter} onChange={(event) => setActionFilter(event.target.value)}><option value="">すべてのやること</option>{actionOptions.map((action) => <option key={action} value={action}>{action}</option>)}</select></label></div><div className="todo-tools"><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="顧客名・受注番号・製品名" /><label><span>期限日</span><input type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></label>{dueDate ? <button className="btn btn-secondary btn-sm" onClick={() => setDueDate('')}>期限日を解除</button> : null}</div></div>
-      <div className="todo-table-wrap"><table className="todo-table"><thead><tr><th>期限</th><th>種別</th><th>作成者</th><th>宛先</th><th>工程</th><th>顧客</th><th>やること</th><th>受注番号</th><th>製品・数量</th><th>希望納期</th><th /></tr></thead><tbody>{filtered.map((task) => <tr key={task.id}><td className="todo-due">{formatDate(task.dueDate)}</td><td><span className={`todo-kind ${task.taskKind}`}>{TASK_KIND_LABEL[task.taskKind]}</span></td><td>{task.messageSender ?? '—'}</td><td>{task.messageRecipient ?? '—'}</td><td><span className={`todo-process ${task.process}`}>{PROCESS_LABEL[task.process]}</span></td><td className="todo-customer">{task.customerName ?? '—'}</td><td>{task.detail ?? task.title}</td><td className="mono">{task.orderNo ?? '—'}</td><td>{task.productSummary ?? '—'}</td><td>{formatDate(task.requestedDate)}</td><td><button type="button" className="btn btn-primary btn-sm todo-complete-button" disabled={completeMutation.isPending} onClick={() => completeMutation.mutate(task.id)}>完了にする ✓</button></td></tr>)}</tbody></table>{filtered.length === 0 ? <div className="empty-state">条件に一致するタスクはありません</div> : null}</div>
+      <div className="todo-table-wrap"><table className="todo-table"><thead><tr><th>期限</th><th>種別</th><th>作成者</th><th>宛先</th><th>工程</th><th>顧客</th><th>やること</th><th>受注番号</th><th>製品・数量</th><th>希望納期</th><th /></tr></thead><tbody>{filtered.map((task) => <tr key={task.id}><td className="todo-due">{formatDate(task.dueDate)}</td><td><span className={`todo-kind ${task.taskKind}`}>{TASK_KIND_LABEL[task.taskKind]}</span></td><td>{task.messageSender ?? '—'}</td><td>{task.messageRecipient ?? '—'}</td><td><span className={`todo-process ${task.process}`}>{PROCESS_LABEL[task.process]}</span></td><td className="todo-customer">{task.customerName ?? '—'}</td><td>{task.detail ?? task.title}</td><td className="mono">{task.orderNo ?? '—'}</td><td>{task.productSummary ?? '—'}</td><td>{formatDate(task.requestedDate)}</td><td><div className="todo-row-actions"><button type="button" className="btn btn-secondary btn-sm" onClick={() => openEdit(task)}>編集</button><button type="button" className="btn btn-primary btn-sm todo-complete-button" disabled={completeMutation.isPending} onClick={() => completeMutation.mutate(task.id)}>完了にする ✓</button></div></td></tr>)}</tbody></table>{filtered.length === 0 ? <div className="empty-state">条件に一致するタスクはありません</div> : null}</div>
     </section> : null}
-    {showCreate ? <div className="app-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !createMutation.isPending) setShowCreate(false); }}><form className="app-modal app-modal-wide todo-create-drawer" role="dialog" aria-modal="true" aria-labelledby="todo-create-title" onSubmit={submit}>
-      <div className="app-modal-header todo-create-header"><div><h2 id="todo-create-title">タスクを新規作成</h2><p>対応内容と期限を入力してください。</p></div><button type="button" className="app-modal-close" disabled={createMutation.isPending} onClick={() => setShowCreate(false)} aria-label="新規作成を閉じる">×</button></div>
+    {showCreate ? <div className="app-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saveMutation.isPending) setShowCreate(false); }}><form className="app-modal app-modal-wide todo-create-drawer" role="dialog" aria-modal="true" aria-labelledby="todo-create-title" onSubmit={submit}>
+      <div className="app-modal-header todo-create-header"><div><h2 id="todo-create-title">{editingTaskId ? 'タスクを編集' : 'タスクを新規作成'}</h2><p>対応内容と期限を入力してください。</p></div><button type="button" className="app-modal-close" disabled={saveMutation.isPending} onClick={() => setShowCreate(false)} aria-label={editingTaskId ? '編集を閉じる' : '新規作成を閉じる'}>×</button></div>
       <div className="todo-create-body"><section className="todo-create-section"><div className="form-grid">
         <div className="field"><label htmlFor="todoTaskKind" className="required">タスク種別</label><select id="todoTaskKind" value={taskKind} onChange={(event) => setTaskKind(event.target.value as TodoTaskKind)}><option value="message">伝言タスク</option><option value="auto">自動作成タスク</option></select></div>
         <div className="field"><label htmlFor="todoProcess" className="required">工程</label><select id="todoProcess" value={process} onChange={(event) => setProcess(event.target.value as TodoProcess)}><option value="purchase">発注</option><option value="import_delivery">輸入・配送</option><option value="billing_payment">請求・入金</option></select></div>
@@ -105,7 +117,7 @@ export function TodoPage() {
         <div className="field span-2"><label htmlFor="todoDetail">詳細</label><textarea id="todoDetail" value={detail} onChange={(event) => setDetail(event.target.value)} placeholder="作業手順や確認事項を入力" maxLength={2000} /></div>
         <div className="field"><label htmlFor="todoDueDate" className="required">期限日</label><input id="todoDueDate" type="date" value={taskDueDate} onChange={(event) => setTaskDueDate(event.target.value)} required /></div><div className="field"><label htmlFor="todoDueTime">期限時刻</label><input id="todoDueTime" type="time" value={dueTime} onChange={(event) => setDueTime(event.target.value)} /></div>
       </div></section></div>
-      <div className="app-modal-actions todo-create-actions"><button type="button" className="btn btn-secondary" disabled={createMutation.isPending} onClick={() => setShowCreate(false)}>キャンセル</button><button type="submit" className="btn btn-primary" disabled={createMutation.isPending || !title.trim() || !taskDueDate || (taskKind === 'message' && !messageSender.trim())}>{createMutation.isPending ? '追加中…' : '追加する'}</button></div>
+      <div className="app-modal-actions todo-create-actions"><button type="button" className="btn btn-secondary" disabled={saveMutation.isPending} onClick={() => setShowCreate(false)}>キャンセル</button><button type="submit" className="btn btn-primary" disabled={saveMutation.isPending || !title.trim() || !taskDueDate || (taskKind === 'message' && !messageSender.trim())}>{saveMutation.isPending ? '保存中…' : editingTaskId ? '保存する' : '追加する'}</button></div>
     </form></div> : null}
   </main>;
 }

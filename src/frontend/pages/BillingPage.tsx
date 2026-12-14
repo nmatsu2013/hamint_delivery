@@ -51,7 +51,9 @@ export function BillingPage() {
   const [error, setError] = useState<unknown>(null);
 
   // 絞り込みステート
-  const [filterCustomerName, setFilterCustomerName] = useState('');
+  const [filterCustomerId, setFilterCustomerId] = useState('');
+  const [filterOrderDateFrom, setFilterOrderDateFrom] = useState('');
+  const [filterOrderDateTo, setFilterOrderDateTo] = useState('');
   const [filterType, setFilterType] = useState<'' | 'per_order' | 'monthly'>('');
   const [filterMonth, setFilterMonth] = useState('');
   const [filterUnsent, setFilterUnsent] = useState(false);
@@ -83,19 +85,18 @@ export function BillingPage() {
   const [historyInvoiceId, setHistoryInvoiceId] = useState('');
 
   const invoicesQuery = useQuery({
-    queryKey: ['invoices', filterType, filterMonth, filterUnsent],
+    queryKey: ['invoices', filterCustomerId, filterOrderDateFrom, filterOrderDateTo, filterType, filterMonth, filterUnsent],
     queryFn: () =>
       getInvoices({
         invoiceType: filterType || undefined,
+        customerId: filterCustomerId || undefined,
+        orderDateFrom: filterOrderDateFrom || undefined,
+        orderDateTo: filterOrderDateTo || undefined,
         billingMonth: filterMonth || undefined,
         unsent: filterUnsent ? true : undefined,
       }),
   });
-  const invoices = (invoicesQuery.data?.items ?? []).filter(
-    (invoice) =>
-      !filterCustomerName.trim()
-      || invoice.customerName.toLocaleLowerCase().includes(filterCustomerName.trim().toLocaleLowerCase()),
-  );
+  const invoices = invoicesQuery.data?.items ?? [];
   const ordersForBillingQuery = useQuery({
     queryKey: ['sales-orders', 'for-billing'],
     queryFn: () => getSalesOrders({ limit: 200 }),
@@ -350,7 +351,7 @@ export function BillingPage() {
     paymentMutation.mutate();
   };
 
-  const exportCsv=async()=>{const exportItems=(await getInvoices({invoiceType:filterType||undefined,billingMonth:filterMonth||undefined,unsent:filterUnsent?true:undefined,limit:200,offset:0})).items;const details=await Promise.all(exportItems.map(inv=>getInvoice(inv.id)));downloadCsv(`invoices-${todayInputValue()}.csv`,['invoice_type','sales_order_id','customer_id','billing_month','invoice_date','due_date'],details.map(inv=>({invoice_type:inv.invoiceType,sales_order_id:inv.salesOrderIds[0]??'',customer_id:inv.customerId,billing_month:inv.billingMonth??'',invoice_date:inv.invoiceDate,due_date:inv.dueDate??''})))};
+  const exportCsv=async()=>{const exportItems=(await getInvoices({customerId:filterCustomerId||undefined,orderDateFrom:filterOrderDateFrom||undefined,orderDateTo:filterOrderDateTo||undefined,invoiceType:filterType||undefined,billingMonth:filterMonth||undefined,unsent:filterUnsent?true:undefined,limit:200,offset:0})).items;const details=await Promise.all(exportItems.map(inv=>getInvoice(inv.id)));downloadCsv(`invoices-${todayInputValue()}.csv`,['invoice_type','sales_order_id','customer_id','billing_month','invoice_date','due_date'],details.map(inv=>({invoice_type:inv.invoiceType,sales_order_id:inv.salesOrderIds[0]??'',customer_id:inv.customerId,billing_month:inv.billingMonth??'',invoice_date:inv.invoiceDate,due_date:inv.dueDate??''})))};
   const importCsv=async(rows:CsvRow[])=>{for(let index=0;index<rows.length;index+=1){const row=rows[index];const type=row.invoice_type||'per_order';if(type==='monthly')await createMonthlyInvoice({customerId:required(row,'customer_id',index+2),billingMonth:required(row,'billing_month',index+2),invoiceDate:row.invoice_date||undefined});else await createInvoice({salesOrderId:required(row,'sales_order_id',index+2),invoiceDate:row.invoice_date||undefined,dueDate:row.due_date||undefined})}invalidate()};
 
   return (
@@ -489,15 +490,19 @@ export function BillingPage() {
           <div className="billing-invoice-list-header">
             <h2 className="card-title">請求一覧</h2>
             <div className="billing-inline-search" aria-label="請求一覧の検索条件">
-              <label>
-                <span>顧客名</span>
-                <input
-                  type="text"
-                  value={filterCustomerName}
-                  onChange={(event) => setFilterCustomerName(event.target.value)}
-                  placeholder="顧客名を入力"
-                />
+              <label className="billing-filter-customer">
+                <span>顧客</span>
+                <select value={filterCustomerId} onChange={(event) => setFilterCustomerId(event.target.value)}>
+                  <option value="">すべての顧客</option>
+                  {(customersQuery.data?.items ?? []).map((customer) => (
+                    <option key={customer.id} value={customer.id}>{customer.clinicName}</option>
+                  ))}
+                </select>
               </label>
+              <div className="billing-order-date-filter">
+                <span>受注日</span>
+                <div><input aria-label="受注日の開始日" type="date" value={filterOrderDateFrom} onChange={(event) => setFilterOrderDateFrom(event.target.value)} /><span>〜</span><input aria-label="受注日の終了日" type="date" value={filterOrderDateTo} onChange={(event) => setFilterOrderDateTo(event.target.value)} /></div>
+              </div>
               <label>
                 <span>対象月</span>
                 <input type="month" value={filterMonth} onChange={(event) => setFilterMonth(event.target.value)} />
@@ -521,8 +526,8 @@ export function BillingPage() {
                 <button
                   type="button"
                   className="list-filter-reset"
-                  disabled={!filterCustomerName && !filterType && !filterMonth && !filterUnsent}
-                  onClick={() => { setFilterCustomerName(''); setFilterType(''); setFilterMonth(''); setFilterUnsent(false); }}
+                  disabled={!filterCustomerId && !filterOrderDateFrom && !filterOrderDateTo && !filterType && !filterMonth && !filterUnsent}
+                  onClick={() => { setFilterCustomerId(''); setFilterOrderDateFrom(''); setFilterOrderDateTo(''); setFilterType(''); setFilterMonth(''); setFilterUnsent(false); }}
                 >
                   ↻ リセット
                 </button>
@@ -541,7 +546,7 @@ export function BillingPage() {
           {invoicesQuery.data ? (
             invoices.length === 0 ? (
               <div className="empty-state">
-                {filterCustomerName || filterType || filterMonth || filterUnsent
+                {filterCustomerId || filterOrderDateFrom || filterOrderDateTo || filterType || filterMonth || filterUnsent
                   ? '検索条件に一致する請求はありません'
                   : '請求はまだありません'}
               </div>

@@ -12,6 +12,7 @@ import {
   updatePurchaseOrder,
 } from '../features/purchaseOrders/api/purchaseOrdersApi';
 import { getMasterRows } from '../features/masterTable/api/masterTableApi';
+import { getCustomers } from '../features/master/api/masterApi';
 import { PurchaseOrdersTable } from '../features/purchaseOrders/components/PurchaseOrdersTable';
 import { getSalesOrderDetail, getSalesOrders } from '../features/salesOrders/api/salesOrdersApi';
 import { formatCurrency, formatDate, formatNumber } from '../lib/format';
@@ -41,6 +42,9 @@ export function PurchaseOrdersPage() {
   const [showPaidOnly, setShowPaidOnly] = useState(false);
   const [listKeyword, setListKeyword] = useState('');
   const [listStatus, setListStatus] = useState('');
+  const [listCustomerId, setListCustomerId] = useState('');
+  const [listOrderDateFrom, setListOrderDateFrom] = useState('');
+  const [listOrderDateTo, setListOrderDateTo] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
 
@@ -49,7 +53,14 @@ export function PurchaseOrdersPage() {
   const [editForm, setEditForm] = useState<PurchaseOrderEditForm | null>(null);
   const [deletingPo, setDeletingPo] = useState<PurchaseOrderSummary | null>(null);
 
-  const poQuery = useQuery({ queryKey: ['purchase-orders'], queryFn: () => getPurchaseOrders() });
+  const poQuery = useQuery({
+    queryKey: ['purchase-orders', listCustomerId, listOrderDateFrom, listOrderDateTo],
+    queryFn: () => getPurchaseOrders({
+      customerId: listCustomerId || undefined,
+      orderDateFrom: listOrderDateFrom || undefined,
+      orderDateTo: listOrderDateTo || undefined,
+    }),
+  });
   const editingPoQuery = useQuery({
     queryKey: ['purchase-order', editingPo?.id],
     queryFn: () => getPurchaseOrder(editingPo!.id),
@@ -58,6 +69,10 @@ export function PurchaseOrdersPage() {
   const suppliersQuery = useQuery({
     queryKey: ['master-rows', 'suppliers', 'purchase-order-edit'],
     queryFn: () => getMasterRows('suppliers', { limit: 200, offset: 0, isActive: true }),
+  });
+  const customersQuery = useQuery({
+    queryKey: ['customers', 'purchase-order-filter'],
+    queryFn: getCustomers,
   });
   const ordersQuery = useQuery({
     queryKey: ['sales-orders', 'purchase-source'],
@@ -435,6 +450,15 @@ export function PurchaseOrdersPage() {
         </div>
         <div className="list-filter-bar" aria-label="発注一覧の検索条件">
           <label className="list-filter-field">
+            <span>顧客</span>
+            <select value={listCustomerId} onChange={(event) => setListCustomerId(event.target.value)}>
+              <option value="">すべての顧客</option>
+              {(customersQuery.data?.items ?? []).map((customer) => (
+                <option key={customer.id} value={customer.id}>{customer.clinicName}</option>
+              ))}
+            </select>
+          </label>
+          <label className="list-filter-field">
             <span>検索</span>
             <input
               type="search"
@@ -450,11 +474,19 @@ export function PurchaseOrdersPage() {
               {purchaseOrderStatuses.map((status) => <option key={status} value={status}>{status}</option>)}
             </select>
           </label>
+          <div className="list-filter-field list-filter-date-range">
+            <span>受注日</span>
+            <div>
+              <input aria-label="受注日の開始日" type="date" value={listOrderDateFrom} onChange={(event) => setListOrderDateFrom(event.target.value)} />
+              <span>〜</span>
+              <input aria-label="受注日の終了日" type="date" value={listOrderDateTo} onChange={(event) => setListOrderDateTo(event.target.value)} />
+            </div>
+          </div>
           <button
             type="button"
             className="list-filter-reset"
-            disabled={!listKeyword && !listStatus}
-            onClick={() => { setListKeyword(''); setListStatus(''); }}
+            disabled={!listKeyword && !listStatus && !listCustomerId && !listOrderDateFrom && !listOrderDateTo}
+            onClick={() => { setListKeyword(''); setListStatus(''); setListCustomerId(''); setListOrderDateFrom(''); setListOrderDateTo(''); }}
           >
             ↻ リセット
           </button>

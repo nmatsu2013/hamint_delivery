@@ -45,3 +45,5 @@ export interface CreateTodoTaskInput {
   customerId?: string;
   salesOrderId?: string;
 }
+
+export type UpdateTodoTaskInput = CreateTodoTaskInput;
