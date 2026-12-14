@@ -3604,6 +3604,7 @@ select:not([multiple]) {
   gap: 24px;
 }
 .purchase-document-sheet {
+  width: 100%;
   padding: 38px;
   border: 1px solid #c7cdd4;
   border-radius: 8px;
@@ -3611,6 +3612,7 @@ select:not([multiple]) {
   background-image: linear-gradient(#eef1f3 1px, transparent 1px), linear-gradient(90deg, #eef1f3 1px, transparent 1px);
   background-size: 62px 34px;
   box-shadow: 0 18px 50px rgba(22, 40, 64, .12);
+  zoom: 50%;
 }
 .purchase-document-sheet input,
 .purchase-document-sheet textarea,
@@ -3779,7 +3781,7 @@ select:not([multiple]) {
 @media (max-width: 720px) {
   .purchase-document-filters { grid-template-columns: 1fr; }
   .purchase-document-editor-page { padding-left: 14px; padding-right: 14px; }
-  .purchase-document-sheet { padding: 10px; }
+  .purchase-document-sheet { width: 100%; padding: 20px; }
   .purchase-document-title { font-size: 25px; }
   .purchase-document-party-block,
   .purchase-document-date-grid,
