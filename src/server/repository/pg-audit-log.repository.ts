@@ -1,5 +1,6 @@
 import type { AuditLogEntity } from '../domain/entities/audit-log.entity.js';
 import type {
+  AuditLogInput,
   AuditLogListParams,
   IAuditLogRepository,
 } from '../domain/repositories/audit-log.repository.interface.js';
@@ -56,5 +57,19 @@ export class PgAuditLogRepository implements IAuditLogRepository {
       createdAt: row.created_at,
     }));
     return { items, total: toNumber(result.rows[0]?.total_count) };
+  }
+
+  async save(entry: AuditLogInput, actorId?: string): Promise<void> {
+    await this.db.query(
+      `insert into audit_logs (table_name, record_id, action, user_id, new_data)
+       values ($1, $2, $3, $4, $5::jsonb)`,
+      [
+        entry.tableName,
+        entry.recordId,
+        entry.action,
+        actorId ?? null,
+        entry.newData ? JSON.stringify(entry.newData) : null,
+      ],
+    );
   }
 }

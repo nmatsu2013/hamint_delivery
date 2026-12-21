@@ -17,6 +17,11 @@ import { CustomerCreatePage, CustomerProfilePage, CustomersPage, DoctorProfilePa
 import { TodoPage } from './pages/TodoPage';
 import { PurchaseOrderDocumentsPage } from './pages/PurchaseOrderDocumentsPage';
 import { PurchaseOrderDocumentEditorPage } from './pages/PurchaseOrderDocumentEditorPage';
+import { InvoiceDocumentPage } from './pages/InvoiceDocumentPage';
+import { BillingHierarchyPage } from './pages/BillingHierarchyPage';
+import { BillingAccountDetailPage } from './pages/BillingAccountDetailPage';
+import { WarehousePage } from './pages/WarehousePage';
+import { ShipmentsPage } from './pages/ShipmentsPage';
 
 export default function App() {
   const token = useAuthStore((state) => state.token);
@@ -55,9 +60,13 @@ export default function App() {
         <Route path="/purchase-documents/new" element={<PurchaseOrderDocumentEditorPage />} />
         <Route path="/purchase-documents/:id" element={<PurchaseOrderDocumentEditorPage />} />
         <Route path="/imports" element={<ImportsPage />} />
-        <Route path="/warehouse" element={<Navigate to="/purchase-orders" replace />} />
+        <Route path="/warehouse" element={<WarehousePage />} />
+        <Route path="/shipments" element={<ShipmentsPage />} />
         <Route path="/billing" element={<BillingPage />} />
+        <Route path="/billing/:invoiceId/document/:documentId" element={<InvoiceDocumentPage />} />
         <Route path="/billing/import" element={<Navigate to="/billing" replace />} />
+        <Route path="/billing-accounts" element={<BillingHierarchyPage />} />
+        <Route path="/billing-accounts/:billingAccountId" element={<BillingAccountDetailPage />} />
         <Route path="/traceability" element={<Navigate to="/orders" replace />} />
         <Route path="/master" element={<MasterPage />} />
         <Route path="/customers" element={<CustomersPage />} />

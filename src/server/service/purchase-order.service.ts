@@ -5,6 +5,7 @@ import {
 } from '../domain/errors/domain.error.js';
 import type { Actor } from '../domain/entities/actor.entity.js';
 import type {
+  CancelPurchaseOrderInput,
   CreatePurchaseOrderInput,
   PurchaseOrderEntity,
   PurchaseOrderLineEntity,
@@ -95,8 +96,8 @@ export class PurchaseOrderService {
     if (input.salesOrderLineIds.length === 0) {
       throw new ValidationError('発注対象の受注明細を1件以上指定してください');
     }
-    if (input.promisedDate && !isValidDateString(input.promisedDate)) {
-      throw new ValidationError('納品回答日の形式が不正です');
+    if (input.scheduledShipDate && !isValidDateString(input.scheduledShipDate)) {
+      throw new ValidationError('納期予定日（発送予定日）の形式が不正です');
     }
 
     return this.uow.run(async (repos) => {
@@ -200,7 +201,9 @@ export class PurchaseOrderService {
           poNo: await repos.purchaseOrders.generatePoNo(todayAsUtcDate()),
           supplierId,
           orderedDate: today,
-          promisedDate: input.promisedDate ?? null,
+          promisedDate: input.scheduledShipDate ?? null,
+          scheduledShipDate: input.scheduledShipDate ?? null,
+          confirmedShipDate: null,
           currency: currency || 'JPY',
           totalAmount,
           status: PURCHASE_ORDER_STATUS.ORDERED,
@@ -261,9 +264,12 @@ export class PurchaseOrderService {
 
   async update(id: string, input: UpdatePurchaseOrderInput, actor: Actor): Promise<PurchaseOrderEntity> {
     if (!isValidDateString(input.orderedDate)) throw new ValidationError('発注日の形式が不正です');
-    ensureOptionalDate(input.promisedDate, '納品回答日');
+    ensureOptionalDate(input.scheduledShipDate, '納期予定日（発送予定日）');
+    ensureOptionalDate(input.confirmedShipDate, '納期確定日（発送確定日）');
     ensureOptionalDate(input.payoneerSubmittedDate, 'Payoneer提出日');
-    const status = normalizePurchaseOrderStatus(input.status);
+    if (input.confirmedShipDate && input.confirmedShipDate < input.orderedDate) {
+      throw new ValidationError('納期確定日は発注日以降を指定してください');
+    }
     if (!/^[A-Z]{3}$/.test(input.currency)) throw new ValidationError('通貨の形式が不正です');
     return this.uow.run(async (repos) => {
       const current = ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
@@ -282,14 +288,99 @@ export class PurchaseOrderService {
       if (input.lines.some((line) => !Number.isFinite(line.unitCost) || line.unitCost < 0)) {
         throw new ValidationError('仕入単価は0以上で入力してください');
       }
+      const newLineIds = [...new Set(input.newSalesOrderLineIds ?? [])];
+      const newPurchaseOrderLines: PurchaseOrderLineEntity[] = [];
+      let affectedOrderIds: string[] = [];
+      if (newLineIds.length > 0) {
+        if (current.status === PURCHASE_ORDER_STATUS.CANCELLED || current.status === PURCHASE_ORDER_STATUS.RECEIVED) {
+          throw new BusinessRuleViolationError('取消済み・入荷完了の発注には製品を追加できません');
+        }
+        if (await repos.purchaseOrders.hasActiveDownstream(id)) {
+          throw new BusinessRuleViolationError('輸入・配送・入荷データが登録されている発注には製品を追加できません');
+        }
+        const salesOrderLines = await repos.salesOrders.findLinesByIds(newLineIds);
+        if (salesOrderLines.length !== newLineIds.length) {
+          throw new ValidationError('存在しない受注明細が含まれています');
+        }
+        const currentSalesLineIds = current.lines
+          .map((line) => line.salesOrderLineId)
+          .filter((lineId): lineId is string => Boolean(lineId));
+        const currentOrderIds = new Set(await repos.salesOrders.findOrderIdsByLineIds(currentSalesLineIds));
+        affectedOrderIds = await repos.salesOrders.findOrderIdsByLineIds(newLineIds);
+        if (affectedOrderIds.some((orderId) => !currentOrderIds.has(orderId))) {
+          throw new BusinessRuleViolationError('同じ受注の製品だけを既存発注へ追加できます');
+        }
+        for (const line of salesOrderLines) {
+          if (line.orderLineType && line.orderLineType !== 'product') {
+            throw new BusinessRuleViolationError('送料・値引き明細は発注対象にできません');
+          }
+          if (line.lineStatus !== SALES_ORDER_LINE_STATUS.RECEIVED) {
+            throw new BusinessRuleViolationError(`受注明細 ${line.id} は「受付」ではないため追加できません`);
+          }
+          if (await repos.purchaseOrders.findByOrderLineId(line.id)) {
+            throw new BusinessRuleViolationError(`受注明細 ${line.id} は既に別の発注に紐づいています`);
+          }
+          if (line.supplierId !== input.supplierId) {
+            throw new BusinessRuleViolationError('既存発注と同じ仕入先の製品だけを追加できます');
+          }
+          const supplierPrice = await repos.prices.resolveSupplierCost(line.productId, input.orderedDate);
+          if (!supplierPrice) {
+            throw new BusinessRuleViolationError(`製品 ${line.productId} の有効な仕入価格が設定されていません`);
+          }
+          if (supplierPrice.currency !== input.currency) {
+            throw new BusinessRuleViolationError('既存発注と同じ通貨の製品だけを追加できます');
+          }
+          newPurchaseOrderLines.push({
+            id: randomUUID(), purchaseOrderId: id, productId: line.productId,
+            productCode: line.productCode, productName: line.productName, modelNo: line.modelNo,
+            quantity: line.quantity, unitCost: supplierPrice.cost, currency: supplierPrice.currency,
+            salesOrderLineId: line.id, appliedHsCode: null, dutyRate: null, dutyAmount: null,
+            dutyCurrency: 'JPY', receivedDate: null, inspectorId: null, goodQty: null,
+            defectQty: null, damagedQty: null, claimStatus: null, claimNote: null, isActive: true,
+          });
+        }
+      }
       const boxStatus = await normalizeOptionValue(repos, 'presence', input.boxStatus, '箱');
       const packingListStatus = await normalizeOptionValue(repos, 'presence', input.packingListStatus, 'PL');
+      // status は状態導出で決まるため、編集APIでは変更しない（GAP-05）。
       await repos.purchaseOrders.updateEditable(id, {
         ...input,
-        status,
         boxStatus: boxStatus ?? null,
         packingListStatus: packingListStatus ?? null,
       }, actor.id);
+      if (newPurchaseOrderLines.length > 0) {
+        await repos.purchaseOrders.addLines(id, newPurchaseOrderLines, actor.id);
+        for (const line of newPurchaseOrderLines) {
+          await repos.salesOrders.updateLineStatus(
+            line.salesOrderLineId as string,
+            SALES_ORDER_LINE_STATUS.ORDERED,
+            actor.id,
+          );
+        }
+        for (const orderId of new Set(affectedOrderIds)) {
+          await syncSalesOrderStatus(repos, orderId, actor.id);
+        }
+      }
+      return ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
+    }, actor);
+  }
+
+  /** 発注取消は汎用編集から分離し、理由を必須にする（GAP-05）。 */
+  async cancel(
+    id: string,
+    input: CancelPurchaseOrderInput,
+    actor: Actor,
+  ): Promise<PurchaseOrderEntity> {
+    const reason = input.reason?.trim();
+    if (!reason) {
+      throw new ValidationError('取消理由を入力してください', { reason: '必須' });
+    }
+    return this.uow.run(async (repos) => {
+      const current = ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
+      if (current.status === PURCHASE_ORDER_STATUS.CANCELLED) {
+        return current;
+      }
+      await repos.purchaseOrders.cancel(id, reason, actor.id);
       return ensureFound(await repos.purchaseOrders.findById(id), '発注', id);
     }, actor);
   }

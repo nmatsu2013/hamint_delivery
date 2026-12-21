@@ -44,12 +44,22 @@ export class PgTodoTaskRepository implements ITodoTaskRepository {
     const candidates = await this.db.query<CandidateRow>(`
       select 'purchase_required:so:'||so.id as dedupe_key, 'purchase_required' as rule_code,
         'purchase'::text as process, '受注済み・未発注：メーカーへ発注し、クリニックへ納期を連絡' as title,
-        '納品希望日までに発注が作成されていません。' as detail,
-        coalesce(so.requested_date, so.order_date) as due_date, '10:00'::time as due_time,
+        '納期予定日もしくは発注日を過ぎても発注が作成されていません。' as detail,
+        coalesce(po_due.confirmed_ship_date, po_due.scheduled_ship_date, so.order_date) as due_date,
+        '10:00'::time as due_time,
         so.id as sales_order_id, null::uuid as purchase_order_id, null::uuid as import_application_id,
         null::uuid as shipment_id, so.customer_id, c.clinic_name as customer_name, so.order_no,
-        ${PRODUCT_SUMMARY} as product_summary, so.requested_date
+        ${PRODUCT_SUMMARY} as product_summary,
+        coalesce(po_due.confirmed_ship_date, po_due.scheduled_ship_date) as requested_date
       from sales_orders so join customers c on c.id=so.customer_id
+      left join lateral (
+        select po.confirmed_ship_date, po.scheduled_ship_date
+        from purchase_orders po
+        join purchase_order_lines pol on pol.purchase_order_id=po.id and pol.is_active
+        join sales_order_lines sol_due on sol_due.id=pol.sales_order_line_id and sol_due.is_active
+        where sol_due.sales_order_id=so.id and po.is_active
+        order by po.created_at desc limit 1
+      ) po_due on true
       where so.is_active and so.status<>'取消'
         and exists (select 1 from sales_order_lines sol where sol.sales_order_id=so.id and sol.is_active
           and not exists (select 1 from purchase_order_lines pol where pol.sales_order_line_id=sol.id and pol.is_active))
@@ -58,8 +68,10 @@ export class PgTodoTaskRepository implements ITodoTaskRepository {
       select 'payment_followup:po:'||po.id, 'payment_followup', 'billing_payment'::text,
         '発注済み・未入金：顧客へ入金を確認し、入金済みに更新',
         '未入金または保留のまま発注されています。商品到着前に確認してください。',
-        po.ordered_date, '15:00'::time, so.id, po.id, null::uuid, null::uuid,
-        so.customer_id, c.clinic_name, so.order_no, ${PRODUCT_SUMMARY}, so.requested_date
+        coalesce(po.confirmed_ship_date, po.scheduled_ship_date, po.ordered_date), '15:00'::time,
+        so.id, po.id, null::uuid, null::uuid,
+        so.customer_id, c.clinic_name, so.order_no, ${PRODUCT_SUMMARY},
+        coalesce(po.confirmed_ship_date, po.scheduled_ship_date) as requested_date
       from purchase_orders po
       join purchase_order_lines pol on pol.purchase_order_id=po.id and pol.is_active
       join sales_order_lines sol on sol.id=pol.sales_order_line_id and sol.is_active
@@ -72,39 +84,49 @@ export class PgTodoTaskRepository implements ITodoTaskRepository {
           where isol.sales_order_id=so.id
           group by isol.sales_order_id having bool_and(inv.payment_status='paid')
         )
-      group by po.id, po.ordered_date, so.id, so.customer_id, c.clinic_name, so.order_no, so.requested_date
+      group by po.id, po.ordered_date, po.confirmed_ship_date, po.scheduled_ship_date,
+        so.id, so.customer_id, c.clinic_name, so.order_no
 
       union all
       select 'import_review_delay:ia:'||ia.id||':so:'||so.id, 'import_review_delay', 'import_delivery'::text,
         '納期遅延・輸入審査停止：地方厚生局へ理由を連絡',
-        '納品希望日を過ぎていますが、輸入審査が完了していません。',
-        so.requested_date, '10:00'::time, so.id, po.id, ia.id, null::uuid,
-        so.customer_id, c.clinic_name, so.order_no, ${PRODUCT_SUMMARY}, so.requested_date
+        '納期予定日を過ぎていますが、輸入審査が完了していません。',
+        coalesce(po.confirmed_ship_date, po.scheduled_ship_date, so.order_date), '10:00'::time,
+        so.id, po.id, ia.id, null::uuid,
+        so.customer_id, c.clinic_name, so.order_no, ${PRODUCT_SUMMARY},
+        coalesce(po.confirmed_ship_date, po.scheduled_ship_date) as requested_date
       from import_applications ia join purchase_orders po on po.id=ia.purchase_order_id
       join purchase_order_lines pol on pol.purchase_order_id=po.id and pol.is_active
       join sales_order_lines sol on sol.id=pol.sales_order_line_id and sol.is_active
       join sales_orders so on so.id=sol.sales_order_id and so.is_active
       join customers c on c.id=so.customer_id
-      where ia.is_active and so.requested_date < $1::date and ia.import_permit_date is null
+      where ia.is_active
+        and coalesce(po.confirmed_ship_date, po.scheduled_ship_date, so.order_date) < $1::date
+        and ia.import_permit_date is null
         and coalesce(ia.mhlw_status,'') <> '確認済（許可証受領）'
-      group by ia.id, po.id, so.id, so.customer_id, c.clinic_name, so.order_no, so.requested_date
+      group by ia.id, po.id, po.confirmed_ship_date, po.scheduled_ship_date,
+        so.id, so.customer_id, c.clinic_name, so.order_no, so.order_date
 
       union all
       select 'delivery_delay:po:'||po.id||':so:'||so.id, 'delivery_delay', 'import_delivery'::text,
         '納期遅延・配送遅れ：メーカーに配送状況を確認',
-        '輸入審査は完了していますが、納品希望日を過ぎても配送が完了していません。',
-        so.requested_date, '10:00'::time, so.id, po.id, ia.id, sh.id,
-        so.customer_id, c.clinic_name, so.order_no, ${PRODUCT_SUMMARY}, so.requested_date
+        '輸入審査は完了していますが、納期確定日を過ぎても配送が完了していません。',
+        coalesce(po.confirmed_ship_date, po.scheduled_ship_date, so.order_date), '10:00'::time,
+        so.id, po.id, ia.id, sh.id,
+        so.customer_id, c.clinic_name, so.order_no, ${PRODUCT_SUMMARY},
+        coalesce(po.confirmed_ship_date, po.scheduled_ship_date) as requested_date
       from import_applications ia join purchase_orders po on po.id=ia.purchase_order_id
       join purchase_order_lines pol on pol.purchase_order_id=po.id and pol.is_active
       join sales_order_lines sol on sol.id=pol.sales_order_line_id and sol.is_active
       join sales_orders so on so.id=sol.sales_order_id and so.is_active
       join customers c on c.id=so.customer_id
       left join lateral (select s.id, s.delivered_date from shipments s where s.purchase_order_id=po.id and s.is_active order by s.created_at desc limit 1) sh on true
-      where ia.is_active and so.requested_date < $1::date
+      where ia.is_active
+        and coalesce(po.confirmed_ship_date, po.scheduled_ship_date, so.order_date) < $1::date
         and (ia.import_permit_date is not null or ia.mhlw_status='確認済（許可証受領）')
         and sh.delivered_date is null
-      group by ia.id, po.id, sh.id, so.id, so.customer_id, c.clinic_name, so.order_no, so.requested_date
+      group by ia.id, po.id, po.confirmed_ship_date, po.scheduled_ship_date, sh.id,
+        so.id, so.customer_id, c.clinic_name, so.order_no, so.order_date
     `, [businessDate]);
 
     for (const task of candidates.rows) {

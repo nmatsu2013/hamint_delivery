@@ -43,12 +43,17 @@ interface CustomerRow {
   region: string | null;
   transfer_name: string | null;
   billing_cycle: string;
+  medical_corporation_id?: string | null;
+  representative_doctor_id?: string | null;
   is_active: boolean;
   /** 履歴テーブルから解決した現在値（存在しなければ互換列を使う） */
   history_clinic_name?: string | null;
   history_postal_code?: string | null;
   history_address?: string | null;
   history_tel?: string | null;
+  medical_corporation_name?: string | null;
+  billing_account_id?: string | null;
+  billing_account_name?: string | null;
 }
 
 interface CustomerHistoryRow {
@@ -97,7 +102,8 @@ interface DoctorRow {
   tel: string | null; birth_date: string | null; gender: DoctorEntity['gender']; address: string | null;
   profile: string | null; affiliations: string | null; qualifications: string | null;
   specialty: string | null; treatment_style: string | null; message: string | null;
-  employee_identifier: string | null; employee_number: string | null; status: string; is_active: boolean;
+  employee_identifier: string | null; employee_number: string | null;
+  medical_license_no: string | null; status: string; is_active: boolean;
 }
 
 interface ImageRow {
@@ -124,6 +130,11 @@ function mapCustomer(row: CustomerRow): CustomerEntity {
     region: row.region,
     transferName: row.transfer_name,
     billingCycle: (row.billing_cycle === 'monthly' ? 'monthly' : 'per_order') as BillingCycle,
+    medicalCorporationId: row.medical_corporation_id ?? null,
+    medicalCorporationName: row.medical_corporation_name ?? null,
+    representativeDoctorId: row.representative_doctor_id ?? null,
+    billingAccountId: row.billing_account_id ?? null,
+    billingAccountName: row.billing_account_name ?? null,
     isActive: row.is_active,
   };
 }
@@ -163,6 +174,7 @@ function mapDoctor(row: DoctorRow, images: ProfileImageEntity[] = []): DoctorEnt
     gender: row.gender, address: row.address, profile: row.profile, affiliations: row.affiliations,
     qualifications: row.qualifications, specialty: row.specialty, treatmentStyle: row.treatment_style,
     message: row.message, employeeIdentifier: row.employee_identifier, employeeNumber: row.employee_number,
+    medicalLicenseNo: row.medical_license_no ?? null,
     status: row.status, isActive: row.is_active, images,
   };
 }
@@ -215,14 +227,35 @@ const CUSTOMER_HISTORY_SELECT = `
   hi.address as history_address, hi.tel as history_tel
 `;
 
+/** 医療法人と現在有効な請求先割当を顧客へ付与する。 */
+const CUSTOMER_HIERARCHY_LATERAL = `
+  left join medical_corporations mc on mc.id = c.medical_corporation_id
+  left join lateral (
+    select a.billing_account_id, ba.billing_name
+    from customer_billing_assignments a
+    join billing_accounts ba on ba.id = a.billing_account_id and ba.is_active
+    where a.customer_id = c.id and a.is_active
+      and a.valid_from <= (now() at time zone 'Asia/Tokyo')::date
+      and (a.valid_to is null or a.valid_to >= (now() at time zone 'Asia/Tokyo')::date)
+    order by a.valid_from desc
+    limit 1
+  ) baa on true
+`;
+const CUSTOMER_HIERARCHY_SELECT = `
+  mc.corporation_name as medical_corporation_name,
+  baa.billing_account_id as billing_account_id,
+  baa.billing_name as billing_account_name
+`;
+
 export class PgCustomerRepository implements ICustomerRepository {
   constructor(private readonly db: Queryable) {}
 
   async list(): Promise<CustomerEntity[]> {
     const result = await this.db.query<CustomerRow>(
-      `select c.*, ${CUSTOMER_HISTORY_SELECT}
+      `select c.*, ${CUSTOMER_HISTORY_SELECT}, ${CUSTOMER_HIERARCHY_SELECT}
        from customers c
        ${CUSTOMER_HISTORY_LATERAL}
+       ${CUSTOMER_HIERARCHY_LATERAL}
        where c.is_active order by c.customer_code asc`,
     );
     return result.rows.map(mapCustomer);
@@ -230,9 +263,10 @@ export class PgCustomerRepository implements ICustomerRepository {
 
   async findById(id: string): Promise<CustomerEntity | null> {
     const result = await this.db.query<CustomerRow>(
-      `select c.*, ${CUSTOMER_HISTORY_SELECT}
+      `select c.*, ${CUSTOMER_HISTORY_SELECT}, ${CUSTOMER_HIERARCHY_SELECT}
        from customers c
        ${CUSTOMER_HISTORY_LATERAL}
+       ${CUSTOMER_HIERARCHY_LATERAL}
        where c.id = $1 and c.is_active`,
       [id],
     );
@@ -242,7 +276,10 @@ export class PgCustomerRepository implements ICustomerRepository {
 
   async findByCode(customerCode: string): Promise<CustomerEntity | null> {
     const result = await this.db.query<CustomerRow>(
-      `select * from customers where customer_code = $1 and is_active`,
+      `select c.*, ${CUSTOMER_HIERARCHY_SELECT}
+       from customers c
+       ${CUSTOMER_HIERARCHY_LATERAL}
+       where c.customer_code = $1 and c.is_active`,
       [customerCode],
     );
     const row = result.rows[0];
@@ -259,6 +296,15 @@ export class PgCustomerRepository implements ICustomerRepository {
     return result.rows.map(mapAddress);
   }
 
+  async listAllAddresses(): Promise<CustomerAddressEntity[]> {
+    const result = await this.db.query<AddressRow>(
+      `select * from customer_addresses
+       where is_active
+       order by customer_id, is_default desc, ship_to_name asc`,
+    );
+    return result.rows.map(mapAddress);
+  }
+
   async findAddress(id: string): Promise<CustomerAddressEntity | null> {
     const result = await this.db.query<AddressRow>(
       `select * from customer_addresses where id = $1 and is_active`,
@@ -270,9 +316,10 @@ export class PgCustomerRepository implements ICustomerRepository {
 
   async search(normalized: string, limit: number): Promise<CustomerSearchResult[]> {
     const result = await this.db.query<CustomerRow & { matched_alias:string|null; matched_alias_kind:'ja'|'en'|'kana'|'variant'|'transfer'|null }>(
-      `select c.*, a.alias as matched_alias, a.alias_kind as matched_alias_kind, ${CUSTOMER_HISTORY_SELECT}
+      `select c.*, a.alias as matched_alias, a.alias_kind as matched_alias_kind, ${CUSTOMER_HISTORY_SELECT}, ${CUSTOMER_HIERARCHY_SELECT}
        from customers c
        ${CUSTOMER_HISTORY_LATERAL}
+       ${CUSTOMER_HIERARCHY_LATERAL}
        left join lateral (select alias,alias_kind from customer_name_aliases
          where customer_id=c.id and is_active and alias_normalized like '%' || $1 || '%'
          order by (alias_normalized like $1 || '%') desc, alias limit 1) a on true
@@ -330,11 +377,11 @@ export class PgCustomerRepository implements ICustomerRepository {
   async createDoctor(doctor: DoctorEntity, actorId?: string): Promise<void> {
     await this.db.query(
       `insert into doctors (id,customer_id,display_name,display_name_kana,department,email,tel,birth_date,gender,address,
-       profile,affiliations,qualifications,specialty,treatment_style,message,employee_identifier,employee_number,status,created_by,updated_by)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$20)`,
+       profile,affiliations,qualifications,specialty,treatment_style,message,employee_identifier,employee_number,medical_license_no,status,created_by,updated_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$21)`,
       [doctor.id,doctor.customerId,doctor.displayName,doctor.displayNameKana,doctor.department,doctor.email,doctor.tel,
        doctor.birthDate,doctor.gender,doctor.address,doctor.profile,doctor.affiliations,doctor.qualifications,doctor.specialty,
-       doctor.treatmentStyle,doctor.message,doctor.employeeIdentifier,doctor.employeeNumber,doctor.status,actorId??null],
+       doctor.treatmentStyle,doctor.message,doctor.employeeIdentifier,doctor.employeeNumber,doctor.medicalLicenseNo,doctor.status,actorId??null],
     );
   }
 
@@ -345,6 +392,7 @@ export class PgCustomerRepository implements ICustomerRepository {
       profile: 'profile', affiliations: 'affiliations', qualifications: 'qualifications',
       specialty: 'specialty', treatmentStyle: 'treatment_style', message: 'message',
       employeeIdentifier: 'employee_identifier', employeeNumber: 'employee_number',
+      medicalLicenseNo: 'medical_license_no',
       status: 'status', isActive: 'is_active',
     };
     const entries = Object.entries(input).filter(([key, value]) => columns[key] !== undefined && value !== undefined);
@@ -365,12 +413,13 @@ export class PgCustomerRepository implements ICustomerRepository {
   ): Promise<void> {
     await this.db.query(
       `insert into customers (id,customer_code,clinic_name,clinic_name_kana,postal_code,address,tel,fax,email,
-         closing_day,payment_terms,license_info,note,customer_symbol,region,transfer_name,billing_cycle,created_by,updated_by)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$18)`,
+         closing_day,payment_terms,license_info,note,customer_symbol,region,transfer_name,billing_cycle,
+         medical_corporation_id,created_by,updated_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$19)`,
       [customer.id, customer.customerCode, customer.clinicName, customer.clinicNameKana, customer.postalCode,
        customer.address, customer.tel, customer.fax, customer.email, customer.closingDay, customer.paymentTerms,
        customer.licenseInfo, customer.note, customer.customerSymbol, customer.region, customer.transferName,
-       customer.billingCycle, actorId ?? null],
+       customer.billingCycle, customer.medicalCorporationId ?? null, actorId ?? null],
     );
     await this.createInformationHistory(history, actorId);
     await this.createAddress(address, actorId);
@@ -379,7 +428,7 @@ export class PgCustomerRepository implements ICustomerRepository {
   async updateFields(id: string, values: Record<string, unknown>, actorId?: string): Promise<void> {
     const allowed = new Set(['customer_code','clinic_name','clinic_name_kana','postal_code','address','tel','fax',
       'email','closing_day','payment_terms','license_info','note','customer_symbol','region','transfer_name',
-      'billing_cycle','is_active']);
+      'billing_cycle','is_active','medical_corporation_id','representative_doctor_id']);
     const entries = Object.entries(values).filter(([key, value]) => allowed.has(key) && value !== undefined);
     if (entries.length === 0) return;
     const params: unknown[] = entries.map(([, value]) => value);

@@ -22,8 +22,8 @@ import { createOrderManagementRoutes } from './order-management.handler.js';
 import { createPaymentImportRoutes } from './payment-import.handler.js';
 import { createTodoTaskRoutes } from './todo-task.handler.js';
 import { createAiOrderRoutes } from './ai-order.handler.js';
-import { createAiBusinessDataRoutes } from './ai-business-data.handler.js';
 import { createPurchaseOrderDocumentRoutes } from './purchase-order-document.handler.js';
+import { requireRole } from './middleware/require-role.js';
 
 export function createApp(services: Services, env: Env): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -36,11 +36,14 @@ export function createApp(services: Services, env: Env): Hono<AppEnv> {
     env.CORS_ORIGIN === '*'
       ? '*'
       : env.CORS_ORIGIN.split(',').map((origin) => origin.trim()).filter(Boolean);
+  if (env.NODE_ENV === 'production' && origins === '*') {
+    throw new Error('本番環境ではCORS_ORIGINにフロントエンドの正確なOriginを設定してください');
+  }
   app.use(
     '/api/*',
     cors({
       origin: origins,
-      allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key'],
       maxAge: 600,
     }),
@@ -58,10 +61,8 @@ export function createApp(services: Services, env: Env): Hono<AppEnv> {
 
   // AI受注Gatewayは業務Serviceを呼び出さない独立ルート
   if (services.aiOrder) {
-    app.route('/api/ai/order', createAiOrderRoutes(services.aiOrder));
-  }
-  if (services.aiBusinessData) {
-    app.route('/api/ai/business', createAiBusinessDataRoutes(services.aiBusinessData));
+    app.use('/api/ai/*', requireRole('admin', 'office'));
+    app.route('/api/ai/order', createAiOrderRoutes(services.aiOrder, services.orderDocuments));
   }
 
   // 仕様: GET /api/me

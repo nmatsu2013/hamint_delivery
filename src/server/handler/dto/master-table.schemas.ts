@@ -19,3 +19,10 @@ export const MasterRowsQuerySchema = z.object({
 export const MasterRowUpdateSchema = z.object({
   values: z.record(z.unknown()),
 });
+
+export const MasterRowsImportSchema = z.object({
+  rows: z.array(z.object({
+    id: z.string().uuid().optional(),
+    values: z.record(z.unknown()),
+  })).min(1).max(5000),
+});

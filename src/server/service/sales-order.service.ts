@@ -9,6 +9,8 @@ import type {
   CreateSalesOrderInput,
   SalesOrderEntity,
   SalesOrderLineEntity,
+  SaveSalesOrderLineInput,
+  CancelSalesOrderLinesInput,
   UpdateSalesOrderManagementInput,
 } from '../domain/entities/sales-order.entity.js';
 import type {
@@ -26,6 +28,7 @@ import type { PurchaseOrderEntity } from '../domain/entities/purchase-order.enti
 import type { ImportApplicationEntity } from '../domain/entities/import-application.entity.js';
 import type { ShipmentEntity } from '../domain/entities/shipment.entity.js';
 import type { InvoiceEntity } from '../domain/entities/invoice.entity.js';
+import type { AuditLogEntity } from '../domain/entities/audit-log.entity.js';
 import { isValidDateString, todayAsUtcDate, todayInTokyo } from '../config/date.js';
 import { clampPageSize, parseOffset } from '../config/constants.js';
 import {
@@ -34,6 +37,7 @@ import {
   ensurePositiveInteger,
   normalizeOptionValue,
   normalizeText,
+  syncSalesOrderStatus,
 } from './service-support.js';
 import { PriceService } from './price.service.js';
 import { hashIdempotencyPayload, isUniqueViolation } from './idempotency.js';
@@ -148,6 +152,13 @@ export class SalesOrderService {
     }
 
     const shipments = await repos.shipments.findBySalesOrderId(order.id);
+    // 国際輸送は sales_order_id を持たず発注に紐づくため、発注経由でも集約する。
+    for (const purchaseOrder of purchaseOrders) {
+      const shipment = await repos.shipments.findByPurchaseOrderId(purchaseOrder.id);
+      if (shipment && !shipments.some((existing) => existing.id === shipment.id)) {
+        shipments.push(shipment);
+      }
+    }
     const invoices = await repos.invoices.findBySalesOrderId(order.id);
 
     const notes = await repos.orderStatusNotes.listBySalesOrderId(order.id);
@@ -181,6 +192,39 @@ export class SalesOrderService {
     ];
 
     return { order, purchaseOrders, importApplications, shipments, invoices, notes, progress };
+  }
+
+  async getHistory(id: string): Promise<{ items: AuditLogEntity[] }> {
+    const detail = await this.getFullDetail(id);
+    const recordIds = new Set<string>([detail.order.id]);
+    for (const line of detail.order.lines) recordIds.add(line.id);
+    for (const po of detail.purchaseOrders) {
+      recordIds.add(po.id);
+      for (const line of po.lines) recordIds.add(line.id);
+    }
+    for (const application of detail.importApplications) {
+      recordIds.add(application.id);
+      for (const document of application.documents) recordIds.add(document.id);
+    }
+    for (const shipment of detail.shipments) {
+      recordIds.add(shipment.id);
+      for (const line of shipment.lines) recordIds.add(line.id);
+    }
+    for (const invoice of detail.invoices) {
+      recordIds.add(invoice.id);
+      for (const line of invoice.lines) recordIds.add(line.id);
+      for (const payment of invoice.payments) recordIds.add(payment.id);
+    }
+    const pages = await Promise.all([...recordIds].map((recordId) =>
+      this.uow.repos.auditLogs.list({ recordId, limit: 200, offset: 0 })));
+    const unique = new Map<string, AuditLogEntity>();
+    for (const item of pages.flatMap((page) => page.items)) unique.set(item.id, item);
+    return {
+      items: [...unique.values()]
+        .filter((item) => item.userId !== null)
+        .sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+        .slice(0, 500),
+    };
   }
 
   /**
@@ -257,8 +301,9 @@ export class SalesOrderService {
         ensureNonNegativeInteger(line.pieceQty, '本数');
       }
     }
-    if (input.requestedDate && !isValidDateString(input.requestedDate)) {
-      throw new ValidationError('希望納期の形式が不正です', { requestedDate: input.requestedDate });
+    const customerRequestNote = input.customerRequestNote?.trim() || null;
+    if (customerRequestNote && customerRequestNote.length > 2000) {
+      throw new ValidationError('顧客希望は2000文字以内で入力してください');
     }
 
     const customer = ensureFound(
@@ -367,15 +412,21 @@ export class SalesOrderService {
     if (totalAmount < 0) {
       throw new ValidationError('値引き後の合計金額は0円以上にしてください');
     }
+    // 受付順の全体通番をDB sequenceから取得する（GAP-03）。
+    const receptionNo =
+      typeof repos.salesOrders.allocateReceptionNo === 'function'
+        ? await repos.salesOrders.allocateReceptionNo()
+        : undefined;
     const order: SalesOrderEntity = {
       id: orderId,
-      orderNo: await repos.salesOrders.generateOrderNo(todayAsUtcDate()),
+      orderNo: await repos.salesOrders.generateOrderNo(todayAsUtcDate(), receptionNo),
+      receptionNo,
       orderDate: today,
       customerId: customer.id,
       customerName: customer.clinicName,
       shipToId: shipTo.id,
       shipToName: shipTo.shipToName,
-      requestedDate: input.requestedDate ?? null,
+      requestedDate: null,
       status: '受付',
       totalAmount,
       currency: 'JPY',
@@ -391,6 +442,16 @@ export class SalesOrderService {
       updatedAt: new Date().toISOString(),
     };
     await repos.salesOrders.save(order, idempotency);
+    // 顧客希望は日付型ではなく経過メモとして保存する（GAP-04）。
+    if (customerRequestNote && typeof repos.orderStatusNotes?.create === 'function') {
+      await repos.orderStatusNotes.create({
+        id: randomUUID(),
+        salesOrderId: orderId,
+        notedOn: today,
+        content: customerRequestNote,
+        tag: null,
+      });
+    }
     return order;
   }
 
@@ -447,6 +508,178 @@ export class SalesOrderService {
       }
       await repos.salesOrders.updateManagement(id, normalized, actor.id);
       return ensureFound(await repos.salesOrders.findById(id), '受注', id);
+    }, actor);
+  }
+
+  private async buildEditableLine(
+    repos: RepositoryContext,
+    order: SalesOrderEntity,
+    input: SaveSalesOrderLineInput,
+    existing?: SalesOrderLineEntity,
+  ): Promise<SalesOrderLineEntity> {
+    ensurePositiveInteger(input.quantity, '数量');
+    if (input.pieceQty !== undefined && input.pieceQty !== null) {
+      ensureNonNegativeInteger(input.pieceQty, '本数');
+    }
+    const product = await repos.products.findById(input.productId);
+    if (!product?.isActive) {
+      throw new ValidationError('有効な製品を指定してください', { productId: input.productId });
+    }
+    const price = await this.priceService.resolveDetailedWith(
+      repos,
+      order.customerId,
+      product.id,
+      order.orderDate,
+    );
+    const orderLineType = product.orderLineType ?? 'product';
+    if (orderLineType !== 'product' && input.quantity !== 1) {
+      throw new ValidationError('送料・値引きの数量は1で登録してください');
+    }
+    const orderUnit = await normalizeOptionValue(
+      repos,
+      'order_unit',
+      input.orderUnit ?? product.unit,
+      '単位',
+    );
+    return {
+      id: existing?.id ?? randomUUID(),
+      salesOrderId: order.id,
+      productId: product.id,
+      productCode: product.productCode,
+      productName: product.productName,
+      modelNo: product.modelNo,
+      specNote: product.specNote,
+      supplierId: product.supplierId,
+      quantity: input.quantity,
+      unitPrice: price.unitPrice,
+      listUnitPrice: price.listUnitPrice,
+      discountRate: price.discountRate,
+      priceSource: orderLineType === 'product' ? price.source : 'adjustment',
+      orderLineType,
+      currency: order.currency,
+      lineStatus: existing?.lineStatus ?? (
+        orderLineType === 'product'
+          ? SALES_ORDER_LINE_STATUS.RECEIVED
+          : SALES_ORDER_LINE_STATUS.COMPLETED
+      ),
+      shippedQuantity: existing?.shippedQuantity ?? 0,
+      orderUnit: orderUnit ?? null,
+      pieceQty: orderLineType !== 'product'
+        ? 0
+        : input.pieceQty ?? input.quantity * (product.packQty ?? 1),
+      productNote: normalizeText(input.productNote) ?? null,
+      stockCheckStatus: existing?.stockCheckStatus ?? null,
+      isActive: true,
+    };
+  }
+
+  private async ensureLineHasNoDownstream(
+    repos: RepositoryContext,
+    order: SalesOrderEntity,
+    line: SalesOrderLineEntity,
+  ): Promise<void> {
+    const purchaseOrder = await repos.purchaseOrders.findByOrderLineId(line.id);
+    if (purchaseOrder) {
+      throw new BusinessRuleViolationError(
+        `受注明細は発注 ${purchaseOrder.poNo} に紐づいているため変更できません。先に発注を削除してください`,
+      );
+    }
+    const invoices = await repos.invoices.findBySalesOrderId(order.id);
+    const invoice = invoices.find((item) =>
+      item.lines.some((invoiceLine) => invoiceLine.salesOrderLineId === line.id),
+    );
+    if (invoice) {
+      throw new BusinessRuleViolationError(
+        `受注明細は請求 ${invoice.invoiceNo} に含まれているため変更できません`,
+      );
+    }
+    const shipments = await repos.shipments.findExistingByOrderLine(line.id);
+    if (shipments.length > 0 || line.shippedQuantity > 0) {
+      throw new BusinessRuleViolationError('出荷済みの受注明細は変更できません');
+    }
+  }
+
+  private async refreshOrderAfterLineChange(
+    repos: RepositoryContext,
+    orderId: string,
+    actorId: string,
+  ): Promise<SalesOrderEntity> {
+    const lines = await repos.salesOrders.findLinesByOrderId(orderId);
+    const totalAmount = calculateTotalAmount(
+      lines.filter((line) => line.lineStatus !== SALES_ORDER_LINE_STATUS.CANCELLED),
+    );
+    if (totalAmount < 0) {
+      throw new ValidationError('値引き後の合計金額は0円以上にしてください');
+    }
+    await repos.salesOrders.updateTotalAmount(orderId, totalAmount, actorId);
+    await syncSalesOrderStatus(repos, orderId, actorId);
+    return ensureFound(await repos.salesOrders.findById(orderId), '受注', orderId);
+  }
+
+  async addLine(
+    orderId: string,
+    input: SaveSalesOrderLineInput,
+    actor: Actor,
+  ): Promise<SalesOrderEntity> {
+    return this.uow.run(async (repos) => {
+      const order = ensureFound(await repos.salesOrders.findById(orderId), '受注', orderId);
+      if (order.status === '取消') {
+        throw new BusinessRuleViolationError('取消済みの受注には製品を追加できません');
+      }
+      const line = await this.buildEditableLine(repos, order, input);
+      await repos.salesOrders.insertLine(line, actor.id);
+      return this.refreshOrderAfterLineChange(repos, orderId, actor.id);
+    }, actor);
+  }
+
+  async updateLine(
+    orderId: string,
+    lineId: string,
+    input: SaveSalesOrderLineInput,
+    actor: Actor,
+  ): Promise<SalesOrderEntity> {
+    return this.uow.run(async (repos) => {
+      const order = ensureFound(await repos.salesOrders.findById(orderId), '受注', orderId);
+      const line = ensureFound(order.lines.find((item) => item.id === lineId), '受注明細', lineId);
+      if (line.lineStatus === SALES_ORDER_LINE_STATUS.CANCELLED) {
+        throw new BusinessRuleViolationError('取消済みの受注明細は変更できません');
+      }
+      await this.ensureLineHasNoDownstream(repos, order, line);
+      const updated = await this.buildEditableLine(repos, order, input, line);
+      await repos.salesOrders.updateLine(updated, actor.id);
+      return this.refreshOrderAfterLineChange(repos, orderId, actor.id);
+    }, actor);
+  }
+
+  async cancelLines(
+    orderId: string,
+    input: CancelSalesOrderLinesInput,
+    actor: Actor,
+  ): Promise<SalesOrderEntity> {
+    const reason = input.reason.trim();
+    if (!reason) throw new ValidationError('取消理由を入力してください');
+    return this.uow.run(async (repos) => {
+      const order = ensureFound(await repos.salesOrders.findById(orderId), '受注', orderId);
+      const uniqueIds = [...new Set(input.lineIds)];
+      if (uniqueIds.length === 0) throw new ValidationError('取消対象を選択してください');
+      const targets = order.lines.filter((line) => uniqueIds.includes(line.id));
+      if (targets.length !== uniqueIds.length) {
+        throw new ValidationError('この受注に属さない受注明細が含まれています');
+      }
+      for (const line of targets) {
+        if (line.lineStatus === SALES_ORDER_LINE_STATUS.CANCELLED) continue;
+        await this.ensureLineHasNoDownstream(repos, order, line);
+      }
+      await repos.salesOrders.cancelLines(orderId, uniqueIds, actor.id);
+      for (const lineId of uniqueIds) {
+        await repos.auditLogs.save({
+          tableName: 'sales_order_line_cancellations',
+          recordId: lineId,
+          action: 'INSERT',
+          newData: { salesOrderId: orderId, reason },
+        }, actor.id);
+      }
+      return this.refreshOrderAfterLineChange(repos, orderId, actor.id);
     }, actor);
   }
 

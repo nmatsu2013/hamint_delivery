@@ -2,17 +2,24 @@ import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '../components/elements/PageHeader';
+import { CustomerPicker } from '../components/CustomerPicker';
 import { OptionSelect } from '../components/elements/OptionSelect';
 import { StatusPill } from '../components/elements/StatusPill';
 import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/StateViews';
 import { CsvTransferButtons } from '../components/CsvTransferButtons';
 import {
+  addInvoiceSendHistory,
   createInvoice,
   createMonthlyInvoice,
   deleteInvoice,
+  generateInvoiceDocument,
+  getBillingAccountsForInvoices,
   getInvoice,
   getInvoiceAmountHistory,
+  getInvoiceDocuments,
+  getInvoiceSendHistory,
   getInvoices,
+  previewInvoice,
   recordPayment,
   updateInvoicePaymentStatus,
   updateInvoiceSending,
@@ -24,6 +31,7 @@ import { downloadCsv, required, type CsvRow } from '../lib/csv';
 import type { InvoiceSummary } from '../types/api';
 
 type PaymentStatus = 'unpaid' | 'notified' | 'hold_info_required' | 'hold_normal' | 'paid' | 'cancelled';
+type InvoiceCurrency = 'JPY' | 'USD' | 'KRW';
 
 const PAYMENT_STATUS_OPTIONS: Array<{ value: PaymentStatus; label: string }> = [
   { value: 'unpaid', label: '未入金' },
@@ -34,13 +42,21 @@ const PAYMENT_STATUS_OPTIONS: Array<{ value: PaymentStatus; label: string }> = [
   { value: 'cancelled', label: '取消' },
 ];
 
+function addInputDays(value: string, days: number): string {
+  const date = new Date(`${value}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 export function BillingPage() {
   const queryClient = useQueryClient();
   const [searchParams] = useSearchParams();
 
   const [orderId, setOrderId] = useState(searchParams.get('orderId') ?? '');
   const [invoiceDate, setInvoiceDate] = useState(todayInputValue());
-  const [dueDate, setDueDate] = useState('');
+  const [dueDate, setDueDate] = useState(() => addInputDays(todayInputValue(), 14));
+  const [invoiceCurrency, setInvoiceCurrency] = useState<InvoiceCurrency>('JPY');
+  const [applyAnnualDiscount, setApplyAnnualDiscount] = useState(false);
   const [createMode, setCreateMode] = useState<'per_order' | 'monthly'>('per_order');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState(searchParams.get('invoiceId') ?? '');
   const [paidAmount, setPaidAmount] = useState(0);
@@ -52,6 +68,7 @@ export function BillingPage() {
 
   // 絞り込みステート
   const [filterCustomerId, setFilterCustomerId] = useState('');
+  const [filterBillingAccountId, setFilterBillingAccountId] = useState('');
   const [filterOrderDateFrom, setFilterOrderDateFrom] = useState('');
   const [filterOrderDateTo, setFilterOrderDateTo] = useState('');
   const [filterType, setFilterType] = useState<'' | 'per_order' | 'monthly'>('');
@@ -59,13 +76,21 @@ export function BillingPage() {
   const [filterUnsent, setFilterUnsent] = useState(false);
 
   // 受注一覧の絞り込みステート
+  const [billingOrderCustomerId, setBillingOrderCustomerId] = useState('');
   const [filterUnbilledOrders, setFilterUnbilledOrders] = useState(false);
   const [excludeMonthlyCustomers, setExcludeMonthlyCustomers] = useState(false);
 
   // 月締め請求作成ステート
-  const [monthlyCustomerId, setMonthlyCustomerId] = useState('');
+  const [monthlyBillingAccountId, setMonthlyBillingAccountId] = useState('');
   const [monthlyBillingMonth, setMonthlyBillingMonth] = useState(todayInputValue().slice(0, 7));
   const [monthlyInvoiceDate, setMonthlyInvoiceDate] = useState(todayInputValue());
+  const [monthlyInvoiceCurrency, setMonthlyInvoiceCurrency] = useState<InvoiceCurrency>('JPY');
+  const [applyMonthlyAnnualDiscount, setApplyMonthlyAnnualDiscount] = useState(false);
+  // 請求書の送付記録ステート
+  const [sendHistoryAt, setSendHistoryAt] = useState(new Date().toISOString().slice(0, 16));
+  const [sendHistoryMethod, setSendHistoryMethod] = useState<string | null>(null);
+  const [sendHistoryDestination, setSendHistoryDestination] = useState('');
+  const [sendHistoryNote, setSendHistoryNote] = useState('');
 
   // 送付情報編集ステート
   const [editingSendingId, setEditingSendingId] = useState<string | null>(null);
@@ -85,17 +110,25 @@ export function BillingPage() {
   const [historyInvoiceId, setHistoryInvoiceId] = useState('');
 
   const invoicesQuery = useQuery({
-    queryKey: ['invoices', filterCustomerId, filterOrderDateFrom, filterOrderDateTo, filterType, filterMonth, filterUnsent],
+    queryKey: ['invoices', filterCustomerId, filterBillingAccountId, filterOrderDateFrom, filterOrderDateTo, filterType, filterMonth, filterUnsent],
     queryFn: () =>
       getInvoices({
         invoiceType: filterType || undefined,
         customerId: filterCustomerId || undefined,
+        billingAccountId: filterBillingAccountId || undefined,
         orderDateFrom: filterOrderDateFrom || undefined,
         orderDateTo: filterOrderDateTo || undefined,
         billingMonth: filterMonth || undefined,
         unsent: filterUnsent ? true : undefined,
       }),
   });
+  const billingAccountsQuery = useQuery({
+    queryKey: ['billing-accounts-for-invoices'],
+    queryFn: getBillingAccountsForInvoices,
+  });
+  const monthlyBillingAccounts = (billingAccountsQuery.data?.items ?? []).filter(
+    (account) => account.billingCycle === 'monthly',
+  );
   const invoices = invoicesQuery.data?.items ?? [];
   const ordersForBillingQuery = useQuery({
     queryKey: ['sales-orders', 'for-billing'],
@@ -113,13 +146,55 @@ export function BillingPage() {
   const billingOrders = (ordersForBillingQuery.data?.items ?? []).filter(
     (order) =>
       order.status !== '取消'
+      && (!billingOrderCustomerId || order.customerId === billingOrderCustomerId)
       && (!filterUnbilledOrders || order.paymentStatus === '未請求')
       && (!excludeMonthlyCustomers || !monthlyCustomerIds.has(order.customerId)),
   );
-  const monthlyCustomers = (customersQuery.data?.items ?? []).filter(
-    (c) => c.billingCycle === 'monthly',
-  );
+  const invoicePreviewQuery = useQuery({
+    queryKey: ['invoice-preview', orderId, invoiceDate, invoiceCurrency, applyAnnualDiscount],
+    queryFn: () => previewInvoice({ salesOrderId: orderId, invoiceDate: invoiceDate || undefined, currency: invoiceCurrency, applyAnnualQuantityDiscount: applyAnnualDiscount }),
+    enabled: Boolean(orderId && invoiceDate),
+    retry: false,
+  });
   const today = todayInputValue();
+  const documentsQuery = useQuery({
+    queryKey: ['invoice-documents', selectedInvoiceId],
+    queryFn: () => getInvoiceDocuments(selectedInvoiceId),
+    enabled: Boolean(selectedInvoiceId),
+  });
+  const sendHistoryQuery = useQuery({
+    queryKey: ['invoice-send-history', selectedInvoiceId],
+    queryFn: () => getInvoiceSendHistory(selectedInvoiceId),
+    enabled: Boolean(selectedInvoiceId),
+  });
+  const generateDocumentMutation = useMutation({
+    mutationFn: () => generateInvoiceDocument(selectedInvoiceId),
+    onSuccess: async (document) => {
+      setMessage(`請求書 v${document.versionNo} を作成しました`);
+      setError(null);
+      await queryClient.invalidateQueries({ queryKey: ['invoice-documents', selectedInvoiceId] });
+      window.open(`/billing/${selectedInvoiceId}/document/${document.id}`, '_blank', 'noopener');
+    },
+    onError: setError,
+  });
+  const addSendHistoryMutation = useMutation({
+    mutationFn: () =>
+      addInvoiceSendHistory(selectedInvoiceId, {
+        sentAt: sendHistoryAt ? new Date(sendHistoryAt).toISOString() : undefined,
+        sendMethod: sendHistoryMethod,
+        destination: sendHistoryDestination || null,
+        note: sendHistoryNote || null,
+      }),
+    onSuccess: async () => {
+      setMessage('送付記録を追加しました');
+      setError(null);
+      setSendHistoryNote('');
+      await queryClient.invalidateQueries({ queryKey: ['invoice-send-history', selectedInvoiceId] });
+      await queryClient.invalidateQueries({ queryKey: ['invoice', selectedInvoiceId] });
+      await queryClient.invalidateQueries({ queryKey: ['invoices'] });
+    },
+    onError: setError,
+  });
   const invoiceDetailQuery = useQuery({
     queryKey: ['invoice', selectedInvoiceId],
     queryFn: () => getInvoice(selectedInvoiceId),
@@ -327,7 +402,14 @@ export function BillingPage() {
       salesOrderId: orderId,
       invoiceDate: invoiceDate || undefined,
       dueDate: dueDate || undefined,
+      currency: invoiceCurrency,
+      applyAnnualQuantityDiscount: applyAnnualDiscount,
     });
+  };
+
+  const changeInvoiceDate = (value: string) => {
+    setInvoiceDate(value);
+    setDueDate(value ? addInputDays(value, 14) : '');
   };
 
   const selectBillingOrder = (selectedOrderId: string) => {
@@ -348,11 +430,15 @@ export function BillingPage() {
       setError(new Error('入金額は0より大きい必要があります'));
       return;
     }
+    if (!method) {
+      setError(new Error('入金方法を選択してください'));
+      return;
+    }
     paymentMutation.mutate();
   };
 
   const exportCsv=async()=>{const exportItems=(await getInvoices({customerId:filterCustomerId||undefined,orderDateFrom:filterOrderDateFrom||undefined,orderDateTo:filterOrderDateTo||undefined,invoiceType:filterType||undefined,billingMonth:filterMonth||undefined,unsent:filterUnsent?true:undefined,limit:200,offset:0})).items;const details=await Promise.all(exportItems.map(inv=>getInvoice(inv.id)));downloadCsv(`invoices-${todayInputValue()}.csv`,['invoice_type','sales_order_id','customer_id','billing_month','invoice_date','due_date'],details.map(inv=>({invoice_type:inv.invoiceType,sales_order_id:inv.salesOrderIds[0]??'',customer_id:inv.customerId,billing_month:inv.billingMonth??'',invoice_date:inv.invoiceDate,due_date:inv.dueDate??''})))};
-  const importCsv=async(rows:CsvRow[])=>{for(let index=0;index<rows.length;index+=1){const row=rows[index];const type=row.invoice_type||'per_order';if(type==='monthly')await createMonthlyInvoice({customerId:required(row,'customer_id',index+2),billingMonth:required(row,'billing_month',index+2),invoiceDate:row.invoice_date||undefined});else await createInvoice({salesOrderId:required(row,'sales_order_id',index+2),invoiceDate:row.invoice_date||undefined,dueDate:row.due_date||undefined})}invalidate()};
+  const importCsv=async(rows:CsvRow[])=>{for(let index=0;index<rows.length;index+=1){const row=rows[index];const type=row.invoice_type||'per_order';const currency=(row.currency||'JPY') as InvoiceCurrency;if(type==='monthly')await createMonthlyInvoice({customerId:required(row,'customer_id',index+2),billingMonth:required(row,'billing_month',index+2),invoiceDate:row.invoice_date||undefined,currency});else await createInvoice({salesOrderId:required(row,'sales_order_id',index+2),invoiceDate:row.invoice_date||undefined,dueDate:row.due_date||undefined,currency})}invalidate()};
 
   return (
     <main className="page">
@@ -374,6 +460,15 @@ export function BillingPage() {
             <p>請求を作成する受注を選択してください</p>
           </div>
           <div className="billing-orders-filters">
+            <div className="billing-orders-customer-filter">
+              <CustomerPicker
+                value={billingOrderCustomerId}
+                onChange={setBillingOrderCustomerId}
+                emptyLabel="すべての顧客"
+                compact
+                allowClear
+              />
+            </div>
             <label>
               <input
                 type="checkbox"
@@ -408,7 +503,8 @@ export function BillingPage() {
                   <th>主な製品</th>
                   <th className="align-right">数量</th>
                   <th className="align-right">金額（税抜）</th>
-                  <th>希望納期</th>
+                  <th>納期予定日</th>
+                  <th>納期確定日</th>
                   <th>請求状態</th>
                 </tr>
               </thead>
@@ -434,7 +530,8 @@ export function BillingPage() {
                       <td className="billing-order-product" title={order.mainProductName}>{order.mainProductName}</td>
                       <td className="align-right nowrap">{formatNumber(order.quantity)}</td>
                       <td className="align-right amount nowrap">{formatCurrency(order.totalAmount, order.currency)}</td>
-                      <td className="nowrap">{formatDate(order.requestedDate)}</td>
+                      <td className="nowrap">{formatDate(order.scheduledShipDate ?? null)}</td>
+                      <td className="nowrap">{formatDate(order.confirmedShipDate ?? null)}</td>
                       <td className="nowrap">{order.paymentStatus}</td>
                     </tr>
                   );
@@ -466,21 +563,30 @@ export function BillingPage() {
             <div className="billing-create-row">
               <div className="form-grid compact-entry-form billing-create-fields">
                 <div className="field"><label htmlFor="billingOrder">受注番号</label><select id="billingOrder" value={orderId} onChange={(event) => selectBillingOrder(event.target.value)}><option value="">左の受注一覧から選択してください</option>{billingOrders.map((order) => <option key={order.id} value={order.id}>{order.orderNo}：{order.customerName}（{formatCurrency(order.totalAmount, order.currency)}）</option>)}</select></div>
-                <div className="field"><label htmlFor="invoiceDate">請求日</label><input id="invoiceDate" type="date" value={invoiceDate} onChange={(event) => setInvoiceDate(event.target.value)} /></div>
+                <div className="field"><label htmlFor="invoiceDate">請求日</label><input id="invoiceDate" type="date" value={invoiceDate} onChange={(event) => changeInvoiceDate(event.target.value)} /></div>
                 <div className="field"><label htmlFor="dueDate">支払期限</label><input id="dueDate" type="date" value={dueDate} onChange={(event) => setDueDate(event.target.value)} /></div>
+                <div className="field"><label htmlFor="invoiceCurrency">請求書の通貨</label><select id="invoiceCurrency" value={invoiceCurrency} onChange={(event) => setInvoiceCurrency(event.target.value as InvoiceCurrency)}><option value="JPY">円（JPY）</option><option value="USD">ドル（USD）</option><option value="KRW">ウォン（KRW）</option></select></div>
+                <div className="field"><label>年間数量割引</label><button type="button" className={applyAnnualDiscount ? 'btn btn-primary' : 'btn btn-secondary'} onClick={() => setApplyAnnualDiscount((value) => !value)}>{applyAnnualDiscount ? '適用する（選択中）' : '年間数量割引を適用'}</button></div>
               </div>
               <button type="button" className="btn btn-primary billing-create-submit" disabled={createMutation.isPending} onClick={submitInvoice}>{createMutation.isPending ? '作成中…' : '請求を作成'}</button>
             </div>
-            <p className="subtle billing-create-note">税抜合計に10%の消費税を加算し、請求明細は税抜で保存します。</p>
+            <div className="subtle billing-create-note">
+              {invoicePreviewQuery.data ? <span>換算後：税抜 {formatCurrency(invoicePreviewQuery.data.subtotal, invoicePreviewQuery.data.currency)} ＋ 消費税 {formatCurrency(invoicePreviewQuery.data.tax, invoicePreviewQuery.data.currency)} ＝ <strong>{formatCurrency(invoicePreviewQuery.data.total, invoicePreviewQuery.data.currency)}</strong></span> : null}
+              {invoicePreviewQuery.isError ? <span>換算できません。請求日に有効なレートを確認してください。</span> : null}
+              <span> 通常は円（JPY）で請求します。<Link to="/master?table=exchange_rates">レートマスタを開く ↗</Link></span>
+            </div>
           </>
         ) : (
           <div className="billing-create-row">
             <div className="form-grid compact-entry-form billing-create-fields">
-              <div className="field"><label htmlFor="monthlyCustomer">月締め顧客</label><select id="monthlyCustomer" value={monthlyCustomerId} onChange={(event) => setMonthlyCustomerId(event.target.value)}><option value="">{monthlyCustomers.length > 0 ? '選択してください' : '月締め設定の顧客がありません'}</option>{monthlyCustomers.map((c) => <option key={c.id} value={c.id}>{c.customerCode}：{c.clinicName}（{c.closingDay === 31 ? '末締め' : `${c.closingDay}日締め`}）</option>)}</select></div>
+              <div className="field"><label htmlFor="monthlyBillingAccount">月締め請求先</label><select id="monthlyBillingAccount" value={monthlyBillingAccountId} onChange={(event) => setMonthlyBillingAccountId(event.target.value)}><option value="">{monthlyBillingAccounts.length > 0 ? '選択してください' : '月締め設定の請求先がありません'}</option>{monthlyBillingAccounts.map((account) => <option key={account.id} value={account.id}>{account.billingCode}：{account.billingName}（{account.closingDay === 31 ? '末締め' : `${account.closingDay}日締め`}）</option>)}</select></div>
               <div className="field"><label htmlFor="monthlyBillingMonth">対象月</label><input id="monthlyBillingMonth" type="month" value={monthlyBillingMonth} onChange={(event) => setMonthlyBillingMonth(event.target.value)} /></div>
               <div className="field"><label htmlFor="monthlyInvoiceDate">請求日</label><input id="monthlyInvoiceDate" type="date" value={monthlyInvoiceDate} onChange={(event) => setMonthlyInvoiceDate(event.target.value)} /></div>
+              <div className="field"><label htmlFor="monthlyDueDate">支払期限（自動）</label><input id="monthlyDueDate" type="date" value={monthlyInvoiceDate ? addInputDays(monthlyInvoiceDate, 14) : ''} readOnly /></div>
+              <div className="field"><label htmlFor="monthlyInvoiceCurrency">請求書の通貨</label><select id="monthlyInvoiceCurrency" value={monthlyInvoiceCurrency} onChange={(event) => setMonthlyInvoiceCurrency(event.target.value as InvoiceCurrency)}><option value="JPY">円（JPY）</option><option value="USD">ドル（USD）</option><option value="KRW">ウォン（KRW）</option></select></div>
+              <div className="field"><label>年間数量割引</label><button type="button" className={applyMonthlyAnnualDiscount ? 'btn btn-primary' : 'btn btn-secondary'} onClick={() => setApplyMonthlyAnnualDiscount((value) => !value)}>{applyMonthlyAnnualDiscount ? '適用する（選択中）' : '年間数量割引を適用'}</button></div>
             </div>
-            <button type="button" className="btn btn-primary billing-create-submit" disabled={createMonthlyMutation.isPending} onClick={() => { setMessage(null); setError(null); if (!monthlyCustomerId || !monthlyBillingMonth) { setError(new Error('月締め顧客と対象月を選択してください')); return; } createMonthlyMutation.mutate({ customerId: monthlyCustomerId, billingMonth: monthlyBillingMonth, invoiceDate: monthlyInvoiceDate || undefined }); }}>{createMonthlyMutation.isPending ? '作成中…' : '月締め請求を作成'}</button>
+            <button type="button" className="btn btn-primary billing-create-submit" disabled={createMonthlyMutation.isPending} onClick={() => { setMessage(null); setError(null); if (!monthlyBillingAccountId || !monthlyBillingMonth) { setError(new Error('月締め請求先と対象月を選択してください')); return; } createMonthlyMutation.mutate({ billingAccountId: monthlyBillingAccountId, billingMonth: monthlyBillingMonth, invoiceDate: monthlyInvoiceDate || undefined, currency: monthlyInvoiceCurrency, applyAnnualQuantityDiscount: applyMonthlyAnnualDiscount }); }}>{createMonthlyMutation.isPending ? '作成中…' : '月締め請求を作成'}</button>
           </div>
         )}
       </section>
@@ -490,12 +596,16 @@ export function BillingPage() {
           <div className="billing-invoice-list-header">
             <h2 className="card-title">請求一覧</h2>
             <div className="billing-inline-search" aria-label="請求一覧の検索条件">
-              <label className="billing-filter-customer">
+              <div className="billing-filter-customer standard-customer-filter">
                 <span>顧客</span>
-                <select value={filterCustomerId} onChange={(event) => setFilterCustomerId(event.target.value)}>
-                  <option value="">すべての顧客</option>
-                  {(customersQuery.data?.items ?? []).map((customer) => (
-                    <option key={customer.id} value={customer.id}>{customer.clinicName}</option>
+                <CustomerPicker value={filterCustomerId} onChange={setFilterCustomerId} emptyLabel="すべての顧客" compact allowClear />
+              </div>
+              <label>
+                <span>請求先</span>
+                <select value={filterBillingAccountId} onChange={(event) => setFilterBillingAccountId(event.target.value)}>
+                  <option value="">すべての請求先</option>
+                  {(billingAccountsQuery.data?.items ?? []).map((account) => (
+                    <option key={account.id} value={account.id}>{account.billingName}</option>
                   ))}
                 </select>
               </label>
@@ -750,7 +860,21 @@ export function BillingPage() {
                     />
                   </div>
                   <div className="field">
-                    <label htmlFor="sendingSentDate">送付日</label>
+                    <div className="billing-date-label-row">
+                      <label htmlFor="sendingSentDate">送付日</label>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={!sentDate}
+                        title={sentDate ? '送付日を基準に日付を設定します' : '先に送付日を入力してください'}
+                        onClick={() => {
+                          setPaymentAlertDate(addInputDays(sentDate, 10));
+                          setSendingDueDate(addInputDays(sentDate, 14));
+                        }}
+                      >
+                        自動計算
+                      </button>
+                    </div>
                     <input id="sendingSentDate" type="date" value={sentDate} onChange={(event) => setSentDate(event.target.value)} />
                   </div>
                   <div className="field">
@@ -931,6 +1055,74 @@ export function BillingPage() {
                 )}
               </div>
 
+              <section style={{ marginTop: 20 }}>
+                <div className="inline" style={{ justifyContent: 'space-between' }}>
+                  <h3 className="section-title" style={{ marginBottom: 0 }}>請求書</h3>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={generateDocumentMutation.isPending}
+                    onClick={() => generateDocumentMutation.mutate()}
+                  >
+                    {generateDocumentMutation.isPending ? '作成中…' : '請求書を作成'}
+                  </button>
+                </div>
+                {documentsQuery.data?.items.length ? (
+                  <div className="table-wrap" style={{ marginTop: 8 }}>
+                    <table className="data-table">
+                      <thead><tr><th>版番号</th><th>作成日時</th><th>作成理由</th><th>状態</th><th /></tr></thead>
+                      <tbody>
+                        {documentsQuery.data.items.map((document) => (
+                          <tr key={document.id}>
+                            <td className="mono">v{document.versionNo}</td>
+                            <td>{new Date(document.generatedAt).toLocaleString('ja-JP')}</td>
+                            <td>{document.generationNote ?? '—'}</td>
+                            <td>{document.isActive ? '有効' : '旧版'}</td>
+                            <td className="align-right">
+                              <Link to={`/billing/${selectedInvoiceId}/document/${document.id}`} target="_blank" className="btn btn-secondary btn-sm">
+                                印刷
+                              </Link>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <p className="subtle" style={{ marginTop: 6 }}>帳票版はまだ作成されていません。</p>}
+              </section>
+
+              <section style={{ marginTop: 20 }}>
+                <h3 className="section-title">送付記録</h3>
+                <div className="form-grid three">
+                  <div className="field"><label htmlFor="sendHistoryAt">送付日時</label><input id="sendHistoryAt" type="datetime-local" value={sendHistoryAt} onChange={(event) => setSendHistoryAt(event.target.value)} /></div>
+                  <div className="field"><label htmlFor="sendHistoryMethod">送付方法</label><OptionSelect id="sendHistoryMethod" listKey="invoice_send_method" value={sendHistoryMethod} onChange={setSendHistoryMethod} /></div>
+                  <div className="field"><label htmlFor="sendHistoryDestination">宛先</label><input id="sendHistoryDestination" type="text" value={sendHistoryDestination} onChange={(event) => setSendHistoryDestination(event.target.value)} placeholder="メールアドレス等" /></div>
+                  <div className="field"><label htmlFor="sendHistoryNote">メモ</label><input id="sendHistoryNote" type="text" value={sendHistoryNote} onChange={(event) => setSendHistoryNote(event.target.value)} placeholder="再送理由等" /></div>
+                </div>
+                <div className="inline" style={{ justifyContent: 'flex-end', marginTop: 8 }}>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={addSendHistoryMutation.isPending} onClick={() => addSendHistoryMutation.mutate()}>
+                    {addSendHistoryMutation.isPending ? '追加中…' : '送付記録を追加'}
+                  </button>
+                </div>
+                {sendHistoryQuery.data?.items.length ? (
+                  <div className="table-wrap" style={{ marginTop: 8 }}>
+                    <table className="data-table">
+                      <thead><tr><th>送付日時</th><th>送付方法</th><th>宛先</th><th>メモ</th></tr></thead>
+                      <tbody>
+                        {sendHistoryQuery.data.items.map((history) => (
+                          <tr key={history.id}>
+                            <td>{new Date(history.sentAt).toLocaleString('ja-JP')}</td>
+                            <td>{history.sendMethod ?? '—'}</td>
+                            <td>{history.destination ?? '—'}</td>
+                            <td>{history.note ?? '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : <p className="subtle" style={{ marginTop: 6 }}>送付記録はまだありません。</p>}
+              </section>
+
               <div className="table-wrap" style={{ marginTop: 20 }}>
                 <table className="data-table">
                   <thead>
@@ -1016,11 +1208,13 @@ export function BillingPage() {
                     </div>
                     <div className="field">
                       <label htmlFor="method">入金方法</label>
-                      <input
+                      <OptionSelect
                         id="method"
-                        type="text"
+                        listKey="TransferMethod"
                         value={method}
-                        onChange={(event) => setMethod(event.target.value)}
+                        onChange={(value) => setMethod(value ?? '')}
+                        emptyLabel="入金方法を選択"
+                        required
                       />
                     </div>
                     <div className="field">

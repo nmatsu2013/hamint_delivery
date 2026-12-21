@@ -4,6 +4,7 @@ import { ErrorAlert } from '../../../components/elements/StateViews';
 import { getMasterRows } from '../api/masterTableApi';
 import type { MasterTableColumn, MasterTableRow, MasterTableSummary } from '../types/masterTable';
 import { OPTION_LIST_KEY_LABELS } from '../utils/format';
+import { CustomerPicker } from '../../../components/CustomerPicker';
 
 interface Props {
   open: boolean;
@@ -19,10 +20,10 @@ interface Props {
 const MULTILINE_COLUMNS = new Set(['address', 'note', 'spec_note', 'usage', 'regulatory_info', 'storage_condition']);
 const SELECT_OPTIONS: Record<string, Array<{ value: string; label: string }>> = {
   alias_kind: [
-    { value: 'ja', label: '正式名' },
-    { value: 'kana', label: 'カナ' },
-    { value: 'en', label: '英語名' },
-    { value: 'variant', label: '別名' },
+    { value: 'ja', label: '正式な日本語名' },
+    { value: 'kana', label: 'カナ表記' },
+    { value: 'en', label: '正式な英語名' },
+    { value: 'variant', label: '略称、旧名称、表記ゆれなど上記以外の別名' },
     { value: 'transfer', label: '振込名義' },
   ],
   list_key: [
@@ -36,6 +37,7 @@ const SELECT_OPTIONS: Record<string, Array<{ value: string; label: string }>> = 
     { value: 'actual', label: '実費' },
   ],
   currency: ['JPY', 'KRW', 'USD', 'EUR'].map((value) => ({ value, label: value })),
+  rank: ['G', 'F', 'E', 'D', 'C', 'B', 'A'].map((value) => ({ value, label: `${value}ランク` })),
 };
 const EMPTY_FIXED_VALUES: Record<string, unknown> = {};
 
@@ -46,13 +48,22 @@ export function MasterCreateModal({ open, table, columns, saving, error, fixedVa
     [columns, fixedNames],
   );
   const targets = useMemo(
-    () => [...new Set(editableColumns.map((column) => column.foreignKeyTarget).filter((value): value is string => Boolean(value)))],
-    [editableColumns],
+    () => [...new Set(editableColumns
+      .filter((column) => !(table?.name === 'annual_quantity_discount_settings' && column.name === 'customer_id'))
+      .map((column) => column.foreignKeyTarget).filter((value): value is string => Boolean(value)))],
+    [editableColumns, table?.name],
   );
   const referenceQueries = useQueries({
     queries: targets.map((target) => ({
       queryKey: ['master-create-options', target],
-      queryFn: () => getMasterRows(target, { limit: 100, offset: 0, isActive: true }),
+      queryFn: async () => {
+        const first = await getMasterRows(target, { limit: 100, offset: 0, isActive: true });
+        const pages = [first];
+        for (let offset = 100; offset < first.total; offset += 100) {
+          pages.push(await getMasterRows(target, { limit: 100, offset, isActive: true }));
+        }
+        return { ...first, items: pages.flatMap((page) => page.items) };
+      },
       enabled: open,
       staleTime: 60_000,
     })),
@@ -94,13 +105,16 @@ export function MasterCreateModal({ open, table, columns, saving, error, fixedVa
               key={column.name}
               column={column}
               value={values[column.name]}
-              references={column.foreignKeyTarget ? references[column.foreignKeyTarget] ?? [] : []}
+              references={(column.foreignKeyTarget ? references[column.foreignKeyTarget] ?? [] : [])
+                .filter((row) => table.name !== 'annual_quantity_discount_settings'
+                  || column.name !== 'product_id'
+                  || row.values.annual_discount_eligible === true)}
+              annualDiscountMode={table.name === 'annual_quantity_discount_settings'}
               disabled={saving}
               onChange={(value) => setValues((current) => ({ ...current, [column.name]: value }))}
             />
           ))}
         </div>
-        {table.name === 'import_fees' ? <p className="master-create-help">金額または率のどちらか一方だけを入力してください。</p> : null}
         {error ? <ErrorAlert error={error} /> : null}
         <div className="app-modal-actions">
           <button type="button" className="btn btn-secondary" disabled={saving} onClick={onClose}>キャンセル</button>
@@ -111,14 +125,21 @@ export function MasterCreateModal({ open, table, columns, saving, error, fixedVa
   );
 }
 
-function CreateField({ column, value, references, disabled, onChange }: {
+function CreateField({ column, value, references, disabled, annualDiscountMode, onChange }: {
   column: MasterTableColumn;
   value: unknown;
   references: MasterTableRow[];
   disabled: boolean;
+  annualDiscountMode: boolean;
   onChange: (value: unknown) => void;
 }) {
   const id = `master-create-${column.name}`;
+  if (annualDiscountMode && column.name === 'customer_id') return (
+    <div className="master-create-field master-create-customer">
+      <span>対象の顧客<b>必須</b></span>
+      <CustomerPicker value={String(value ?? '')} onChange={onChange} emptyLabel="顧客名で検索して選択" />
+    </div>
+  );
   if (column.dataType === 'boolean') return (
     <label className="master-create-checkbox" htmlFor={id}>
       <input id={id} type="checkbox" checked={Boolean(value)} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />

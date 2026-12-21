@@ -42,7 +42,7 @@ function MasterTabIcon({ name }: { name: string }) {
   if (name === 'customer_addresses') {
     return <svg {...common}><path d="M3 7h11v9H3zM14 10h4l3 3v3h-7z"/><circle cx="7" cy="18" r="2"/><circle cx="18" cy="18" r="2"/></svg>;
   }
-  if (name === 'customer_name_aliases' || name === 'supplier_contacts') {
+  if (name === 'customer_name_aliases' || name === 'customer_alias_kinds' || name === 'supplier_contacts') {
     return <svg {...common}><circle cx="9" cy="8" r="3"/><path d="M3.5 19c.5-4 2.3-6 5.5-6s5 2 5.5 6M16 8a2.5 2.5 0 1 1 0 5M17 14c2.2.4 3.4 2 3.5 5"/></svg>;
   }
   if (name === 'suppliers' || name === 'customs_brokers') {
@@ -50,9 +50,6 @@ function MasterTabIcon({ name }: { name: string }) {
   }
   if (name === 'products') {
     return <svg {...common}><path d="m4 7 8-4 8 4-8 4zM4 7v10l8 4 8-4V7M12 11v10"/></svg>;
-  }
-  if (name === 'import_fees') {
-    return <svg {...common}><path d="m3 14 7-3 4-8 2 1-2 7 6 3-1 2-7-1-4 6-2-1 2-6-5 2z"/></svg>;
   }
   if (name.includes('price') || name.includes('fee') || name === 'customer_discount_rates') {
     return <svg {...common}><circle cx="12" cy="12" r="9"/><path d="M8 8h8M8 12h8M12 8v9M9 15h6"/></svg>;

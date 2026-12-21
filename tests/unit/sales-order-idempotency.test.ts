@@ -83,13 +83,13 @@ function makeRepos(options: {
         specNote: null,
         supplierId: 'supplier-1',
         packQty: 10,
+        newPrice: 1000,
+        orderLineType: 'product',
         isActive: true,
       })),
     },
     prices: {
-      resolveCustomerUnitPrice: vi.fn(async () => 1000),
-      resolveStandardUnitPrice: vi.fn(async () => null),
-      resolveCustomerDiscountRate: vi.fn(async () => null),
+      resolveAnnualQuantityDiscount: vi.fn(async () => null),
     },
     salesOrders: {
       generateOrderNo: vi.fn(async () => 'so261208-01'),

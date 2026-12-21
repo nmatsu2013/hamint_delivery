@@ -37,6 +37,7 @@ import {
   syncSalesOrderStatus,
   updateSalesOrderLinesStatus,
 } from './service-support.js';
+import { recalculatePurchaseOrderStatus } from './workflow-status.service.js';
 
 /**
  * 輸送にひもづく受注明細 ID を返す。
@@ -202,6 +203,7 @@ export class ShipmentService {
         isActive: true,
       }));
       await repos.shipments.save(shipment, lines);
+      await recalculatePurchaseOrderStatus(repos, po.id, actor.id);
 
       const orderIds: string[] = [];
       for (const line of po.lines) {
@@ -465,6 +467,7 @@ export class ShipmentService {
         isActive: true,
       }));
       await repos.shipments.save(shipment, lines);
+      await recalculatePurchaseOrderStatus(repos, po.id, actor.id);
 
       if (shippedDate) {
         await updateSalesOrderLinesStatus(
@@ -520,6 +523,9 @@ export class ShipmentService {
           record.trackingNo = blAwbNo;
         }
       }
+      if (input.trackingNo !== undefined) {
+        record.trackingNo = normalizeText(input.trackingNo);
+      }
 
       const becameShipped =
         input.shippedDate !== undefined &&
@@ -532,6 +538,9 @@ export class ShipmentService {
       // TODO: 発送日を空に戻した場合の状態（発送済 → 準備中）の扱いは仕様に記載なし。状態は変更しない。
 
       await repos.shipments.update(id, record, actor.id);
+      if (shipment.purchaseOrderId && input.shippedDate !== undefined) {
+        await recalculatePurchaseOrderStatus(repos, shipment.purchaseOrderId, actor.id);
+      }
 
       if (becameShipped) {
         const lineIds = await findLinkedSalesOrderLineIds(repos, shipment);
@@ -580,6 +589,33 @@ export class ShipmentService {
       for (const salesOrderId of relatedOrderIds) {
         await completeOrderIfPaidAndDelivered(repos, salesOrderId, actor.id);
       }
+      return ensureFound(await repos.shipments.findById(id), '配送', id);
+    }, actor);
+  }
+
+  async correctDeliveredDate(
+    id: string,
+    input: { deliveredDate: string; reason: string },
+    actor: Actor,
+  ): Promise<ShipmentEntity> {
+    if (!isValidDateString(input.deliveredDate)) {
+      throw new ValidationError('納品日の形式が不正です');
+    }
+    const reason = input.reason.trim();
+    if (!reason) throw new ValidationError('訂正理由を入力してください');
+    return this.uow.run(async (repos) => {
+      const shipment = ensureFound(await repos.shipments.findById(id), '配送', id);
+      if (!shipment.deliveredDate) {
+        throw new BusinessRuleViolationError('未配達の配送は配達完了から登録してください');
+      }
+      if (shipment.deliveredDate === input.deliveredDate) return shipment;
+      await repos.shipments.markDelivered(id, input.deliveredDate, actor.id);
+      await repos.auditLogs.save({
+        tableName: 'shipment_delivery_date_corrections',
+        recordId: id,
+        action: 'INSERT',
+        newData: { previousDate: shipment.deliveredDate, deliveredDate: input.deliveredDate, reason },
+      }, actor.id);
       return ensureFound(await repos.shipments.findById(id), '配送', id);
     }, actor);
   }

@@ -20,6 +20,7 @@ export const OPTION_LIST_KEY_LABELS: Record<string, string> = {
   mhlw_status: '薬監申請状態',
   customs_status: '通関状態',
   note_tag: 'メモタグ',
+  customer_alias_kind: '名称種別',
 };
 
 export function formatMasterValue(

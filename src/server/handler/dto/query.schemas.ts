@@ -41,6 +41,7 @@ export const DeliveryScheduleQuerySchema = z.object({
 export const InvoiceListQuerySchema = PaginationSchema.extend({
   status: z.string().optional(),
   customerId: z.string().uuid().optional(),
+  billingAccountId: z.string().uuid().optional(),
   orderDateFrom: dateString.optional(),
   orderDateTo: dateString.optional(),
   invoiceType: z.enum(['per_order', 'monthly']).optional(),
@@ -72,6 +73,7 @@ export const OrderManagementQuerySchema = PaginationSchema.extend({
 
 export const ImportApplicationListQuerySchema = PaginationSchema.extend({
   status: z.string().optional(),
+  search: z.string().optional(),
 });
 
 export const AvailableLotsQuerySchema = z.object({

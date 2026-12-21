@@ -17,6 +17,7 @@ export interface ICustomerRepository {
   list(): Promise<CustomerEntity[]>;
   findById(id: string): Promise<CustomerEntity | null>;
   findByCode(customerCode: string): Promise<CustomerEntity | null>;
+  listAllAddresses(): Promise<CustomerAddressEntity[]>;
   listAddresses(customerId: string): Promise<CustomerAddressEntity[]>;
   findAddress(id: string): Promise<CustomerAddressEntity | null>;
   search(normalized: string, limit: number): Promise<CustomerSearchResult[]>;

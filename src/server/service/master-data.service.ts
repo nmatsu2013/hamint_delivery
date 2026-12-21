@@ -25,6 +25,15 @@ import {
   ValidationError,
 } from '../domain/errors/domain.error.js';
 import { PriceService } from './price.service.js';
+import type {
+  BillingAccountEntity,
+  CreateBillingAccountInput,
+  CreateMedicalCorporationInput,
+  CustomerBillingAssignmentInput,
+  MedicalCorporationEntity,
+  UpdateBillingAccountInput,
+  UpdateMedicalCorporationInput,
+} from '../domain/entities/billing-hierarchy.entity.js';
 
 export interface CustomerCreateInput {
   customerCode: string;
@@ -43,6 +52,10 @@ export interface CustomerCreateInput {
   effectiveFrom: string;
   effectiveTo?: string | null;
   defaultAddress: CustomerAddressInput;
+  medicalCorporationId?: string | null;
+  billingAccountId?: string | null;
+  billingAccountValidFrom?: string | null;
+  representativeDoctorId?: string | null;
 }
 
 export interface CustomerUpdateInput {
@@ -62,6 +75,8 @@ export interface CustomerUpdateInput {
   effectiveFrom?: string;
   effectiveTo?: string | null;
   expectedUpdatedAt?: string;
+  medicalCorporationId?: string | null;
+  representativeDoctorId?: string | null;
 }
 
 export interface InformationHistoryInput {
@@ -110,6 +125,15 @@ export class MasterDataService {
     return this.uow.repos.customers.list();
   }
 
+  /** 顧客画面用。大量の配送先を顧客ごとのAPI呼び出しにせず、一括で返す。 */
+  async getCustomerHierarchy() {
+    // DB接続数が限られる本番環境でも安全なよう、3クエリを直列で実行する。
+    const customers = await this.uow.repos.customers.list();
+    const billingAccounts = await this.uow.repos.billingHierarchy.listBillingAccounts();
+    const addresses = await this.uow.repos.customers.listAllAddresses();
+    return { customers, billingAccounts, addresses };
+  }
+
   async searchCustomers(search:string, limit=20) {
     const normalized=normalizeName(search.trim());
     if (!search.trim()) return [];
@@ -153,17 +177,275 @@ export class MasterDataService {
   }
 
   async getCustomerProfile(customerId: string) {
-    const customer = ensureFound(await this.uow.repos.customers.findById(customerId), '顧客', customerId);
-    const [doctors, images, addresses, aliases, informationHistories, currentInformation] =
-      await Promise.all([
-        this.uow.repos.customers.listDoctors(customerId),
-        this.uow.repos.customers.listCustomerImages(customerId),
-        this.uow.repos.customers.listAddresses(customerId),
-        this.uow.repos.customers.listAliases(customerId),
-        this.uow.repos.customers.listInformationHistories(customerId, false),
-        this.uow.repos.customers.resolveCurrentInformation(customerId, todayInTokyo()),
+    const repos = this.uow.repos;
+    const customer = ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+    const [doctors, images, addresses, aliases, informationHistories, currentInformation,
+      billingAssignments, medicalCorporation, billingAccount] = await Promise.all([
+        repos.customers.listDoctors(customerId),
+        repos.customers.listCustomerImages(customerId),
+        repos.customers.listAddresses(customerId),
+        repos.customers.listAliases(customerId),
+        repos.customers.listInformationHistories(customerId, false),
+        repos.customers.resolveCurrentInformation(customerId, todayInTokyo()),
+        repos.billingHierarchy.listAssignmentsByCustomer(customerId),
+        customer.medicalCorporationId
+          ? repos.billingHierarchy.findMedicalCorporationById(customer.medicalCorporationId)
+          : Promise.resolve(null),
+        customer.billingAccountId
+          ? repos.billingHierarchy.findBillingAccountById(customer.billingAccountId)
+          : Promise.resolve(null),
       ]);
-    return { customer, doctors, images, addresses, aliases, informationHistories, currentInformation };
+    // 代表医師は配列の先頭ではなく representative_doctor_id で一意に決める。
+    const representativeDoctor =
+      (customer.representativeDoctorId
+        ? doctors.find((doctor) => doctor.id === customer.representativeDoctorId)
+        : null) ?? null;
+    return {
+      customer, doctors, representativeDoctor, medicalCorporation, billingAccount,
+      billingAssignments, images, addresses, aliases, informationHistories, currentInformation,
+    };
+  }
+
+  // ---- 請求先・医療法人（GAP-01） ----
+
+  async listBillingAccounts(search?: string): Promise<BillingAccountEntity[]> {
+    return this.uow.repos.billingHierarchy.listBillingAccounts(search);
+  }
+
+  async getBillingAccountDetail(id: string) {
+    return ensureFound(
+      await this.uow.repos.billingHierarchy.getBillingAccountDetail(id),
+      '請求先',
+      id,
+    );
+  }
+
+  private assertBillingAccountValues(input: {
+    billingCycle?: 'per_order' | 'monthly';
+    closingDay?: number | null;
+  }): void {
+    if (
+      input.billingCycle === 'monthly' &&
+      (input.closingDay === null || input.closingDay === undefined)
+    ) {
+      throw new ValidationError('月締めの請求先は締め日を入力してください');
+    }
+    if (
+      input.closingDay !== null &&
+      input.closingDay !== undefined &&
+      (!Number.isInteger(input.closingDay) || input.closingDay < 1 || input.closingDay > 31)
+    ) {
+      throw new ValidationError('締め日は1〜31で入力してください');
+    }
+  }
+
+  async createBillingAccount(
+    input: CreateBillingAccountInput,
+    actor: Actor,
+  ): Promise<BillingAccountEntity> {
+    const billingCycle = input.billingCycle ?? 'per_order';
+    this.assertBillingAccountValues({ billingCycle, closingDay: input.closingDay ?? null });
+    return this.uow.run(async (repos) => {
+      if (await repos.billingHierarchy.findBillingAccountByCode(input.billingCode.trim())) {
+        throw new ValidationError('この請求先コードは既に登録されています', {
+          billingCode: input.billingCode,
+        });
+      }
+      const entity: BillingAccountEntity = {
+        id: randomUUID(),
+        billingCode: input.billingCode.trim(),
+        billingName: input.billingName.trim(),
+        billingNameKana: input.billingNameKana ?? null,
+        contactName: input.contactName ?? null,
+        email: input.email ?? null,
+        postalCode: input.postalCode ?? null,
+        address: input.address ?? null,
+        tel: input.tel ?? null,
+        billingCycle,
+        closingDay: input.closingDay ?? null,
+        paymentTerms: input.paymentTerms ?? null,
+        invoiceAddresseeType: input.invoiceAddresseeType ?? 'billing_name',
+        note: input.note ?? null,
+        isActive: true,
+      };
+      await repos.billingHierarchy.saveBillingAccount(entity, actor.id);
+      return entity;
+    }, actor);
+  }
+
+  async updateBillingAccount(
+    id: string,
+    input: UpdateBillingAccountInput,
+    actor: Actor,
+  ): Promise<BillingAccountEntity> {
+    return this.uow.run(async (repos) => {
+      const current = ensureFound(
+        await repos.billingHierarchy.findBillingAccountById(id),
+        '請求先',
+        id,
+      );
+      const nextCycle = input.billingCycle ?? current.billingCycle;
+      const nextClosingDay = input.closingDay === undefined ? current.closingDay : input.closingDay;
+      this.assertBillingAccountValues({ billingCycle: nextCycle, closingDay: nextClosingDay });
+      if (input.billingCode !== undefined) {
+        const duplicate = await repos.billingHierarchy.findBillingAccountByCode(
+          input.billingCode.trim(),
+        );
+        if (duplicate && duplicate.id !== id) {
+          throw new ValidationError('この請求先コードは既に登録されています');
+        }
+      }
+      if (input.isActive === false) {
+        const assignments = await repos.billingHierarchy.countActiveAssignmentsByBillingAccount(id);
+        if (assignments > 0) {
+          throw new BusinessRuleViolationError(
+            '有効な院の請求先割当があるため、この請求先は無効化できません',
+          );
+        }
+        const invoices = await repos.billingHierarchy.countIncompleteInvoicesByBillingAccount(id);
+        if (invoices > 0) {
+          throw new BusinessRuleViolationError(
+            '未完了の請求があるため、この請求先は無効化できません',
+          );
+        }
+      }
+      await repos.billingHierarchy.updateBillingAccount(
+        id,
+        {
+          ...input,
+          billingCode: input.billingCode?.trim(),
+          billingName: input.billingName?.trim(),
+        },
+        actor.id,
+      );
+      return ensureFound(await repos.billingHierarchy.findBillingAccountById(id), '請求先', id);
+    }, actor);
+  }
+
+  async listMedicalCorporations(search?: string): Promise<MedicalCorporationEntity[]> {
+    return this.uow.repos.billingHierarchy.listMedicalCorporations(search);
+  }
+
+  async createMedicalCorporation(
+    input: CreateMedicalCorporationInput,
+    actor: Actor,
+  ): Promise<MedicalCorporationEntity> {
+    return this.uow.run(async (repos) => {
+      if (await repos.billingHierarchy.findMedicalCorporationByCode(input.corporationCode.trim())) {
+        throw new ValidationError('この医療法人コードは既に登録されています', {
+          corporationCode: input.corporationCode,
+        });
+      }
+      const entity: MedicalCorporationEntity = {
+        id: randomUUID(),
+        corporationCode: input.corporationCode.trim(),
+        corporationName: input.corporationName.trim(),
+        corporationNameKana: input.corporationNameKana ?? null,
+        postalCode: input.postalCode ?? null,
+        address: input.address ?? null,
+        tel: input.tel ?? null,
+        note: input.note ?? null,
+        isActive: true,
+      };
+      await repos.billingHierarchy.saveMedicalCorporation(entity, actor.id);
+      return entity;
+    }, actor);
+  }
+
+  async updateMedicalCorporation(
+    id: string,
+    input: UpdateMedicalCorporationInput,
+    actor: Actor,
+  ): Promise<MedicalCorporationEntity> {
+    return this.uow.run(async (repos) => {
+      ensureFound(
+        await repos.billingHierarchy.findMedicalCorporationById(id),
+        '医療法人',
+        id,
+      );
+      if (input.corporationCode !== undefined) {
+        const duplicate = await repos.billingHierarchy.findMedicalCorporationByCode(
+          input.corporationCode.trim(),
+        );
+        if (duplicate && duplicate.id !== id) {
+          throw new ValidationError('この医療法人コードは既に登録されています');
+        }
+      }
+      await repos.billingHierarchy.updateMedicalCorporation(
+        id,
+        {
+          ...input,
+          corporationCode: input.corporationCode?.trim(),
+          corporationName: input.corporationName?.trim(),
+        },
+        actor.id,
+      );
+      return ensureFound(
+        await repos.billingHierarchy.findMedicalCorporationById(id),
+        '医療法人',
+        id,
+      );
+    }, actor);
+  }
+
+  async updateCustomerBillingAssignment(
+    customerId: string,
+    input: CustomerBillingAssignmentInput,
+    actor: Actor,
+  ) {
+    const validFrom = input.validFrom ?? todayInTokyo();
+    this.assertPeriod(validFrom, input.validTo ?? null);
+    return this.uow.run(async (repos) => {
+      ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      const account = ensureFound(
+        await repos.billingHierarchy.findBillingAccountById(input.billingAccountId),
+        '請求先',
+        input.billingAccountId,
+      );
+      await repos.billingHierarchy.replaceCustomerAssignment(
+        customerId,
+        account.id,
+        validFrom,
+        input.validTo ?? null,
+        actor.id,
+      );
+      return {
+        customerId,
+        billingAccountId: account.id,
+        billingAccountName: account.billingName,
+        validFrom,
+        validTo: input.validTo ?? null,
+      };
+    }, actor);
+  }
+
+  private async ensureDefaultBillingAccount(
+    repos: RepositoryContext,
+    customer: CustomerEntity,
+    actorId: string,
+  ): Promise<BillingAccountEntity> {
+    const code = `BA-${customer.customerCode}`;
+    const existing = await repos.billingHierarchy.findBillingAccountByCode(code);
+    if (existing) return existing;
+    const account: BillingAccountEntity = {
+      id: randomUUID(),
+      billingCode: code,
+      billingName: customer.clinicName,
+      billingNameKana: customer.clinicNameKana,
+      contactName: null,
+      email: customer.email,
+      postalCode: customer.postalCode,
+      address: customer.address,
+      tel: customer.tel,
+      billingCycle: customer.billingCycle,
+      closingDay: customer.closingDay,
+      paymentTerms: customer.paymentTerms,
+      invoiceAddresseeType: 'clinic',
+      note: customer.note,
+      isActive: true,
+    };
+    await repos.billingHierarchy.saveBillingAccount(account, actorId);
+    return account;
   }
 
   private assertPeriod(validFrom: string, validTo: string | null | undefined): void {
@@ -202,6 +484,7 @@ export class MasterDataService {
       region: null,
       transferName: null,
       billingCycle: input.billingCycle ?? 'per_order',
+      medicalCorporationId: input.medicalCorporationId ?? null,
       isActive: true,
     };
     if (!customer.customerCode) throw new ValidationError('顧客コードを入力してください');
@@ -247,7 +530,32 @@ export class MasterDataService {
           customerCode: customer.customerCode,
         });
       }
+      if (customer.medicalCorporationId) {
+        const corporation = await repos.billingHierarchy.findMedicalCorporationById(
+          customer.medicalCorporationId,
+        );
+        if (!corporation) {
+          throw new ValidationError('指定した医療法人が存在しません', {
+            medicalCorporationId: customer.medicalCorporationId,
+          });
+        }
+      }
       await repos.customers.createWithHistoryAndAddress(customer, history, address, actor.id);
+      // 有効な院には処理日現在で有効な請求先割当を必ず1件持たせる。
+      const billingAccount = input.billingAccountId
+        ? ensureFound(
+            await repos.billingHierarchy.findBillingAccountById(input.billingAccountId),
+            '請求先',
+            input.billingAccountId,
+          )
+        : await this.ensureDefaultBillingAccount(repos, customer, actor.id);
+      await repos.billingHierarchy.replaceCustomerAssignment(
+        customerId,
+        billingAccount.id,
+        input.billingAccountValidFrom ?? input.effectiveFrom ?? todayInTokyo(),
+        null,
+        actor.id,
+      );
       const normalizedName = normalizeName(customer.clinicName);
       if (!(await repos.customers.findAliasByNormalized(normalizedName))) {
         await repos.customers.saveAlias({
@@ -280,6 +588,30 @@ export class MasterDataService {
       if (input.paymentTerms !== undefined) nonHistory.payment_terms = input.paymentTerms;
       if (input.licenseInfo !== undefined) nonHistory.license_info = input.licenseInfo;
       if (input.note !== undefined) nonHistory.note = input.note;
+      if (input.medicalCorporationId !== undefined) {
+        if (input.medicalCorporationId !== null) {
+          const corporation = await repos.billingHierarchy.findMedicalCorporationById(
+            input.medicalCorporationId,
+          );
+          if (!corporation) {
+            throw new ValidationError('指定した医療法人が存在しません', {
+              medicalCorporationId: input.medicalCorporationId,
+            });
+          }
+        }
+        nonHistory.medical_corporation_id = input.medicalCorporationId;
+      }
+      if (input.representativeDoctorId !== undefined) {
+        if (input.representativeDoctorId !== null) {
+          const doctor = await repos.customers.findDoctor(input.representativeDoctorId);
+          if (!doctor || doctor.customerId !== customerId || !doctor.isActive) {
+            throw new BusinessRuleViolationError(
+              '代表医師はこの院に所属する有効な医師を指定してください',
+            );
+          }
+        }
+        nonHistory.representative_doctor_id = input.representativeDoctorId;
+      }
       if (input.customerCode !== undefined && nonHistory.customer_code) {
         const duplicate = await repos.customers.findByCode(String(nonHistory.customer_code));
         if (duplicate && duplicate.id !== customerId) {
@@ -352,7 +684,7 @@ export class MasterDataService {
     email?:string|null;tel?:string|null;birthDate?:string|null;gender?:DoctorEntity['gender'];address?:string|null;
     profile?:string|null;affiliations?:string|null;qualifications?:string|null;specialty?:string|null;
     treatmentStyle?:string|null;message?:string|null;employeeIdentifier?:string|null;employeeNumber?:string|null;
-    effectiveFrom?:string},actor:Actor) {
+    medicalLicenseNo?:string|null;effectiveFrom?:string},actor:Actor) {
     const effectiveFrom = input.effectiveFrom ?? todayInTokyo();
     this.assertPeriod(effectiveFrom, null);
     return this.uow.run(async (repos) => {
@@ -367,8 +699,18 @@ export class MasterDataService {
         profile:input.profile??null,affiliations:input.affiliations??null,qualifications:input.qualifications??null,
         specialty:input.specialty??null,treatmentStyle:input.treatmentStyle??null,message:input.message??null,
         employeeIdentifier:input.employeeIdentifier??null,employeeNumber:input.employeeNumber??null,
+        medicalLicenseNo:input.medicalLicenseNo??null,
         status:input.status??'稼働中',isActive:true, images:[] };
       await repos.customers.createDoctor(doctor, actor.id);
+      // 医師0件だった院は最初の有効医師を代表医師にする。
+      const customer = ensureFound(await repos.customers.findById(customerId), '顧客', customerId);
+      if (!customer.representativeDoctorId) {
+        await repos.customers.updateFields(
+          customerId,
+          { representative_doctor_id: doctor.id },
+          actor.id,
+        );
+      }
       await repos.customers.createDoctorInformationHistory(
         {
           id: randomUUID(), doctorId: doctor.id, displayName: doctor.displayName,

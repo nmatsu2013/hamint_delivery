@@ -21,6 +21,7 @@ import {
   ensureNonNegativeInteger,
   syncSalesOrderStatus,
 } from './service-support.js';
+import { recalculatePurchaseOrderStatus } from './workflow-status.service.js';
 
 export class WarehouseService {
   constructor(private readonly uow: IUnitOfWork) {}
@@ -116,13 +117,18 @@ export class WarehouseService {
         });
       }
 
-      const poLines = await repos.purchaseOrders.findLinesByOrderId(line.purchaseOrderId);
-      const allReceived = poLines.every((poLine) => poLine.receivedDate !== null);
-      await repos.purchaseOrders.updateStatus(
-        line.purchaseOrderId,
-        allReceived ? PURCHASE_ORDER_STATUS.RECEIVED : PURCHASE_ORDER_STATUS.PARTIALLY_RECEIVED,
-        actor.id,
-      );
+      // 発注状態は検品結果から自動導出する（GAP-05）。
+      if (typeof repos.purchaseOrders.findWorkflowSignals === 'function') {
+        await recalculatePurchaseOrderStatus(repos, line.purchaseOrderId, actor.id);
+      } else {
+        const poLines = await repos.purchaseOrders.findLinesByOrderId(line.purchaseOrderId);
+        const allReceived = poLines.every((poLine) => poLine.receivedDate !== null);
+        await repos.purchaseOrders.updateStatus(
+          line.purchaseOrderId,
+          allReceived ? PURCHASE_ORDER_STATUS.RECEIVED : PURCHASE_ORDER_STATUS.PARTIALLY_RECEIVED,
+          actor.id,
+        );
+      }
 
       let orderLineStatus: string = SALES_ORDER_LINE_STATUS.ARRIVED;
       if (line.salesOrderLineId) {

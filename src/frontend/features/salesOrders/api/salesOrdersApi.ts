@@ -8,6 +8,7 @@ import type {
   SalesOrderDetail,
   SalesOrderSummary,
   UpdateSalesOrderManagementPayload,
+  AuditLog,
 } from '../../../types/api';
 
 export interface SalesOrderQuery {
@@ -53,6 +54,10 @@ export function getSalesOrderDetail(id: string) {
   return api.get<SalesOrderDetail>(`/sales-orders/${id}`);
 }
 
+export function getSalesOrderHistory(id: string) {
+  return api.get<{ items: AuditLog[] }>(`/sales-orders/${id}/history`);
+}
+
 export function createSalesOrder(payload: CreateSalesOrderPayload) {
   return api.post<SalesOrder>('/sales-orders', payload);
 }
@@ -76,6 +81,30 @@ export function updateSalesOrderManagement(
   payload: UpdateSalesOrderManagementPayload,
 ) {
   return api.patch<SalesOrder>(`/sales-orders/${id}/management`, payload);
+}
+
+export interface SaveSalesOrderLinePayload {
+  productId: string;
+  quantity: number;
+  orderUnit?: string | null;
+  pieceQty?: number | null;
+  productNote?: string | null;
+}
+
+export function addSalesOrderLine(id: string, payload: SaveSalesOrderLinePayload) {
+  return api.post<SalesOrder>(`/sales-orders/${id}/lines`, payload);
+}
+
+export function updateSalesOrderLine(
+  id: string,
+  lineId: string,
+  payload: SaveSalesOrderLinePayload,
+) {
+  return api.patch<SalesOrder>(`/sales-orders/${id}/lines/${lineId}`, payload);
+}
+
+export function cancelSalesOrderLines(id: string, lineIds: string[], reason: string) {
+  return api.post<SalesOrder>(`/sales-orders/${id}/lines/cancel`, { lineIds, reason });
 }
 
 export function addOrderStatusNote(

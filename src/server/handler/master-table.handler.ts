@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from './app-env.js';
 import type { Services } from '../service/services.js';
 import { parseJson, parseQuery, requireUuid } from './validation.js';
-import { MasterRowsQuerySchema, MasterRowUpdateSchema } from './dto/master-table.schemas.js';
+import { MasterRowsImportSchema, MasterRowsQuerySchema, MasterRowUpdateSchema } from './dto/master-table.schemas.js';
 import { requireRole } from './middleware/require-role.js';
 
 export function createMasterTableRoutes(services: Services): Hono<AppEnv> {
@@ -37,6 +37,11 @@ export function createMasterTableRoutes(services: Services): Hono<AppEnv> {
     const body=await parseJson(c,MasterRowUpdateSchema);
     const result=await services.masterTables.createRow(c.req.param('tableName'),body.values,c.get('actor'));
     return c.json(result,201);
+  });
+
+  routes.post('/tables/:tableName/import', requireRole('admin','office'), async (c) => {
+    const body = await parseJson(c, MasterRowsImportSchema);
+    return c.json(await services.masterTables.importRows(c.req.param('tableName'), body.rows, c.get('actor')));
   });
 
   return routes;

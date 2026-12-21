@@ -113,6 +113,48 @@ async function request<T>(
   return payload as T;
 }
 
+async function requestForm<T>(
+  path: string,
+  formData: FormData,
+  options: ApiRequestOptions = {},
+): Promise<T> {
+  const headers: Record<string, string> = { Accept: 'application/json', ...(options.headers ?? {}) };
+  const token = options.token === undefined ? getAuthToken() : options.token;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      method: 'POST',
+      headers,
+      body: formData,
+      signal: options.signal,
+    });
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    throw new ApiError('APIサーバーに接続できません。', 0, 'NETWORK_ERROR');
+  }
+  if (response.status === 204) return undefined as T;
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text) as unknown;
+    } catch {
+      payload = { error: { message: text.trim().slice(0, 300) } };
+    }
+  }
+  if (!response.ok) {
+    const errorBody = payload as { error?: { message?: string; code?: string; details?: unknown } } | null;
+    throw new ApiError(
+      errorBody?.error?.message ?? `APIエラー (${response.status})`,
+      response.status,
+      errorBody?.error?.code ?? 'API_ERROR',
+      errorBody?.error?.details,
+    );
+  }
+  return payload as T;
+}
+
 export const api = {
   get<T>(path: string, options?: TokenOption): Promise<T> {
     return request<T>(path, normalizeOptions(options));
@@ -120,8 +162,14 @@ export const api = {
   post<T>(path: string, body?: unknown, options?: TokenOption): Promise<T> {
     return request<T>(path, { method: 'POST', body, ...normalizeOptions(options) });
   },
+  postForm<T>(path: string, formData: FormData, options?: ApiRequestOptions): Promise<T> {
+    return requestForm<T>(path, formData, options ?? {});
+  },
   patch<T>(path: string, body?: unknown, options?: TokenOption): Promise<T> {
     return request<T>(path, { method: 'PATCH', body, ...normalizeOptions(options) });
+  },
+  put<T>(path: string, body?: unknown, options?: TokenOption): Promise<T> {
+    return request<T>(path, { method: 'PUT', body, ...normalizeOptions(options) });
   },
   delete<T>(path: string, options?: TokenOption): Promise<T> {
     return request<T>(path, { method: 'DELETE', ...normalizeOptions(options) });

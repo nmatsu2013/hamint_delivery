@@ -18,6 +18,7 @@ import { completeOrderIfPaidAndDelivered, ensureFound } from './service-support.
 
 export interface ImportApplicationListQuery {
   status?: string;
+  search?: string;
   limit?: number;
   offset?: number;
 }
@@ -29,7 +30,12 @@ export class ImportApplicationService {
     const limit = clampPageSize(query.limit);
     const offset = parseOffset(query.offset);
     const status = query.status ? normalizeImportApplicationStatus(query.status) : undefined;
-    const result = await this.uow.repos.importApplications.list({ status, limit, offset });
+    const result = await this.uow.repos.importApplications.list({
+      status,
+      search: query.search?.trim() || undefined,
+      limit,
+      offset,
+    });
     return { ...result, limit, offset };
   }
 
@@ -97,7 +103,8 @@ export class ImportApplicationService {
         note: input.note ?? null,
         customsBroker: input.customsBroker ?? null,
         importPermitDate: null,
-        declarationNo: null,
+        carrier: input.carrier?.trim() || null,
+        costNote: input.costNote?.trim() || null,
         mhlwApplicationNo: input.mhlwApplicationNo ?? null,
         carrierSubmittedDate: input.carrierSubmittedDate ?? null,
         carrierBookedDate: input.carrierBookedDate ?? null,

@@ -17,6 +17,9 @@ import type { IQuotationRepository } from './quotation.repository.interface.js';
 import type { IPaymentImportRepository } from './payment-import.repository.interface.js';
 import type { ITodoTaskRepository } from './todo-task.repository.interface.js';
 import type { IPurchaseOrderDocumentRepository } from './purchase-order-document.repository.interface.js';
+import type { IBillingHierarchyRepository } from './billing-hierarchy.repository.interface.js';
+import type { IInvoiceDocumentRepository } from './invoice-document.repository.interface.js';
+import type { IExchangeRateRepository } from './exchange-rate.repository.interface.js';
 
 export interface RepositoryContext {
   salesOrders: ISalesOrderRepository;
@@ -37,6 +40,10 @@ export interface RepositoryContext {
   paymentImports: IPaymentImportRepository;
   todoTasks: ITodoTaskRepository;
   purchaseOrderDocuments: IPurchaseOrderDocumentRepository;
+  billingHierarchy: IBillingHierarchyRepository;
+  invoiceDocuments: IInvoiceDocumentRepository;
+  /** Optional keeps lightweight test repository contexts backwards-compatible. */
+  exchangeRates?: IExchangeRateRepository;
 }
 
 /**

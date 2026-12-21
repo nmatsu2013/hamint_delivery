@@ -32,6 +32,13 @@ interface InvoiceRow {
   invoice_no: string;
   customer_id: string;
   customer_name?: string;
+  billing_account_id?: string | null;
+  billing_account_name?: string | null;
+  invoice_addressee_name?: string | null;
+  invoice_addressee_address?: string | null;
+  invoice_addressee_email?: string | null;
+  invoice_addressee_postal_code?: string | null;
+  invoice_addressee_payment_terms?: string | null;
   invoice_date: string;
   due_date: string | null;
   invoice_type: string;
@@ -68,6 +75,9 @@ interface InvoiceLineRow {
   shipment_line_id: string | null;
   amount: string;
   currency: string;
+  source_amount: string;
+  source_currency: string;
+  exchange_rate: string;
   product_name?: string | null;
   quantity?: number | null;
   is_active: boolean;
@@ -92,6 +102,9 @@ function mapInvoiceLine(row: InvoiceLineRow): InvoiceLineEntity {
     shipmentLineId: row.shipment_line_id,
     amount: toNumber(row.amount),
     currency: row.currency,
+    sourceAmount: toNumber(row.source_amount),
+    sourceCurrency: row.source_currency,
+    exchangeRate: toNumber(row.exchange_rate),
     productName: row.product_name ?? undefined,
     quantity: row.quantity ?? undefined,
     isActive: row.is_active,
@@ -116,9 +129,10 @@ export class PgInvoiceRepository implements IInvoiceRepository {
 
   async findById(id: string): Promise<InvoiceEntity | null> {
     const result = await this.db.query<InvoiceRow>(
-      `select inv.*, c.clinic_name as customer_name
+      `select inv.*, c.clinic_name as customer_name, ba.billing_name as billing_account_name
        from invoices inv
        join customers c on c.id = inv.customer_id
+       left join billing_accounts ba on ba.id = inv.billing_account_id
        where inv.id = $1 and inv.is_active`,
       [id],
     );
@@ -201,7 +215,14 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       id: row.id,
       invoiceNo: row.invoice_no,
       customerId: row.customer_id,
-      customerName: row.customer_name,
+      customerName: row.invoice_addressee_name ?? row.billing_account_name ?? row.customer_name,
+      billingAccountId: row.billing_account_id ?? null,
+      billingAccountName: row.billing_account_name ?? null,
+      invoiceAddresseeName: row.invoice_addressee_name ?? null,
+      invoiceAddresseeAddress: row.invoice_addressee_address ?? null,
+      invoiceAddresseeEmail: row.invoice_addressee_email ?? null,
+      invoiceAddresseePostalCode: row.invoice_addressee_postal_code ?? null,
+      invoiceAddresseePaymentTerms: row.invoice_addressee_payment_terms ?? null,
       invoiceDate: row.invoice_date,
       dueDate: row.due_date,
       invoiceType,
@@ -244,6 +265,103 @@ export class PgInvoiceRepository implements IInvoiceRepository {
     return id ? this.findById(id) : null;
   }
 
+  async findMonthlyByBillingAccountAndMonth(
+    billingAccountId: string,
+    billingMonthFirstDay: string,
+  ): Promise<InvoiceEntity | null> {
+    const result = await this.db.query<{ id: string }>(
+      `select id from invoices
+       where billing_account_id = $1
+         and invoice_type = 'monthly'
+         and billing_month = $2
+         and is_active`,
+      [billingAccountId, billingMonthFirstDay],
+    );
+    const id = result.rows[0]?.id;
+    return id ? this.findById(id) : null;
+  }
+
+  async findUninvoicedLinesByBillingAccountAndPeriod(
+    billingAccountId: string,
+    from: string,
+    to: string,
+  ): Promise<UninvoicedOrderLine[]> {
+    const result = await this.db.query<{
+      id: string;
+      sales_order_id: string;
+      product_id: string;
+      product_code: string;
+      product_name: string;
+      model_no: string | null;
+      spec_note: string | null;
+      supplier_id: string | null;
+      quantity: number;
+      unit_price: string;
+      order_unit: string | null;
+      piece_qty: number | null;
+      order_line_type: 'product' | 'shipping' | 'discount' | null;
+      product_note: string | null;
+      stock_check_status: string | null;
+      line_status: string;
+      note: string | null;
+      is_active: boolean;
+      currency: string;
+      customer_id: string;
+    }>(
+      `select sol.*, p.product_code, p.product_name, p.model_no, p.spec_note, p.supplier_id,
+              coalesce(sol.currency, so.currency) as currency, so.customer_id
+       from sales_order_lines sol
+       join sales_orders so on so.id = sol.sales_order_id
+       join products p on p.id = sol.product_id
+       where so.is_active
+         and sol.is_active
+         and so.status <> '取消'
+         and sol.line_status <> '取消'
+         and so.order_date >= $2
+         and so.order_date <= $3
+         and exists (
+           select 1 from customer_billing_assignments a
+           where a.customer_id = so.customer_id
+             and a.billing_account_id = $1
+             and a.is_active
+             and a.valid_from <= $3::date
+             and (a.valid_to is null or a.valid_to >= $3::date)
+         )
+         and not exists (
+           select 1 from invoice_lines il
+           join invoices inv on inv.id = il.invoice_id
+           where il.sales_order_line_id = sol.id
+             and il.is_active
+             and inv.is_active
+         )
+       order by so.order_date asc, so.created_at asc, sol.id asc`,
+      [billingAccountId, from, to],
+    );
+    return result.rows.map((row) => ({
+      id: row.id,
+      salesOrderId: row.sales_order_id,
+      productId: row.product_id,
+      productCode: row.product_code,
+      productName: row.product_name,
+      modelNo: row.model_no ?? undefined,
+      specNote: row.spec_note,
+      supplierId: row.supplier_id ?? undefined,
+      quantity: row.quantity,
+      unitPrice: toNumber(row.unit_price),
+      orderUnit: row.order_unit,
+      pieceQty: row.piece_qty,
+      orderLineType: row.order_line_type ?? 'product',
+      productNote: row.product_note,
+      stockCheckStatus: row.stock_check_status,
+      lineStatus: normalizeSalesOrderLineStatus(row.line_status),
+      shippedQuantity: 0,
+      note: row.note,
+      isActive: row.is_active,
+      currency: row.currency,
+      customerId: row.customer_id,
+    }));
+  }
+
   async findUninvoicedLinesByCustomerAndPeriod(
     customerId: string,
     from: string,
@@ -262,14 +380,17 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       unit_price: string;
       order_unit: string | null;
       piece_qty: number | null;
+      order_line_type: 'product' | 'shipping' | 'discount' | null;
       product_note: string | null;
       stock_check_status: string | null;
       line_status: string;
       note: string | null;
       is_active: boolean;
       currency: string;
+      customer_id: string;
     }>(
-      `select sol.*, p.product_code, p.product_name, p.model_no, p.spec_note, p.supplier_id, so.currency
+      `select sol.*, p.product_code, p.product_name, p.model_no, p.spec_note, p.supplier_id,
+              coalesce(sol.currency, so.currency) as currency, so.customer_id
        from sales_order_lines sol
        join sales_orders so on so.id = sol.sales_order_id
        join products p on p.id = sol.product_id
@@ -303,6 +424,7 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       unitPrice: toNumber(row.unit_price),
       orderUnit: row.order_unit,
       pieceQty: row.piece_qty,
+      orderLineType: row.order_line_type ?? 'product',
       productNote: row.product_note,
       stockCheckStatus: row.stock_check_status,
       lineStatus: normalizeSalesOrderLineStatus(row.line_status),
@@ -310,6 +432,7 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       note: row.note,
       isActive: row.is_active,
       currency: row.currency,
+      customerId: row.customer_id,
     }));
   }
 
@@ -328,13 +451,22 @@ export class PgInvoiceRepository implements IInvoiceRepository {
   async save(invoice: InvoiceEntity, lines: InvoiceLineEntity[]): Promise<void> {
     await this.db.query(
       `insert into invoices
-        (id, invoice_no, customer_id, invoice_date, due_date, invoice_type, billing_month, closing_date,
+        (id, invoice_no, customer_id, billing_account_id, invoice_addressee_name,
+         invoice_addressee_address, invoice_addressee_email, invoice_addressee_postal_code,
+         invoice_addressee_payment_terms,
+         invoice_date, due_date, invoice_type, billing_month, closing_date,
          sent_date, send_method, payment_notified_date, document_url, amount, currency, status, payment_status, is_active)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,true)`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,true)`,
       [
         invoice.id,
         invoice.invoiceNo,
         invoice.customerId,
+        invoice.billingAccountId ?? null,
+        invoice.invoiceAddresseeName ?? null,
+        invoice.invoiceAddresseeAddress ?? null,
+        invoice.invoiceAddresseeEmail ?? null,
+        invoice.invoiceAddresseePostalCode ?? null,
+        invoice.invoiceAddresseePaymentTerms ?? null,
         invoice.invoiceDate,
         invoice.dueDate,
         invoice.invoiceType,
@@ -353,8 +485,10 @@ export class PgInvoiceRepository implements IInvoiceRepository {
     for (const line of lines) {
       await this.db.query(
         `insert into invoice_lines
-          (id, invoice_id, sales_order_line_id, shipment_line_id, amount, currency, is_active)
-         values ($1,$2,$3,$4,$5,$6,true)`,
+          (id, invoice_id, sales_order_line_id, shipment_line_id, amount, currency,
+           source_amount, source_currency, exchange_rate, annual_discount_rank,
+           annual_discount_per_piece, annual_discount_amount, is_active)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true)`,
         [
           line.id,
           invoice.id,
@@ -362,6 +496,12 @@ export class PgInvoiceRepository implements IInvoiceRepository {
           line.shipmentLineId,
           line.amount,
           line.currency,
+          line.sourceAmount ?? line.amount,
+          line.sourceCurrency ?? line.currency,
+          line.exchangeRate ?? 1,
+          line.annualDiscountRank ?? null,
+          line.annualDiscountPerPiece ?? null,
+          line.annualDiscountAmount ?? null,
         ],
       );
     }
@@ -476,6 +616,21 @@ export class PgInvoiceRepository implements IInvoiceRepository {
     );
   }
 
+  async findPaymentById(id: string): Promise<PaymentEntity | null> {
+    const result = await this.db.query<PaymentRow>(
+      `select * from payments where id = $1 and is_active`,
+      [id],
+    );
+    return result.rows[0] ? mapPayment(result.rows[0]) : null;
+  }
+
+  async deactivatePayment(id: string, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update payments set is_active = false, updated_by = $2 where id = $1 and is_active`,
+      [id, actorId ?? null],
+    );
+  }
+
   async getTotalPaidAmount(invoiceId: string): Promise<number> {
     const result = await this.db.query<{ total: string }>(
       `select coalesce(sum(paid_amount), 0) as total
@@ -508,6 +663,10 @@ export class PgInvoiceRepository implements IInvoiceRepository {
     if (params.customerId) {
       values.push(params.customerId);
       conditions.push(`inv.customer_id = $${values.length}`);
+    }
+    if (params.billingAccountId) {
+      values.push(params.billingAccountId);
+      conditions.push(`inv.billing_account_id = $${values.length}`);
     }
     if (params.orderDateFrom) {
       values.push(params.orderDateFrom);
@@ -553,12 +712,13 @@ export class PgInvoiceRepository implements IInvoiceRepository {
         total_count: string;
       }
     >(
-      `select inv.*, c.clinic_name as customer_name,
+      `select inv.*, c.clinic_name as customer_name, ba.billing_name as billing_account_name,
               coalesce(pay.paid_amount, 0) as paid_amount,
               ord.order_nos,
               count(*) over() as total_count
        from invoices inv
        join customers c on c.id = inv.customer_id
+       left join billing_accounts ba on ba.id = inv.billing_account_id
        left join lateral (
          select sum(p.paid_amount) as paid_amount
          from payments p where p.invoice_id = inv.id and p.is_active
@@ -596,7 +756,9 @@ export class PgInvoiceRepository implements IInvoiceRepository {
       return {
         id: row.id,
         invoiceNo: row.invoice_no,
-        customerName: row.customer_name ?? '',
+        customerName: row.invoice_addressee_name ?? row.billing_account_name ?? row.customer_name ?? '',
+        billingAccountId: row.billing_account_id ?? null,
+        billingAccountName: row.billing_account_name ?? null,
         invoiceDate: row.invoice_date,
         dueDate: row.due_date,
         invoiceType,

@@ -2,7 +2,6 @@ import type {
   AiOrderDraft,
   AiOrderLineDraft,
   ObservedIds,
-  ToolCall,
 } from '../../../../shared/ai-order.types';
 import type { Customer, CustomerAddress, Product } from '../../../types/api';
 
@@ -109,7 +108,7 @@ export function mergeObservedIds(target: ObservedIds, addition: Partial<Observed
 }
 
 /** 検索結果に実際に含まれたIDだけを観測済みとして扱う。 */
-export function collectObservedIds(call: ToolCall, data: unknown): Partial<ObservedIds> {
+export function collectObservedIds(call: { name: string; [key: string]: unknown }, data: unknown): Partial<ObservedIds> {
   const ids = readItemIds(data);
   if (call.name === 'searchCustomers') return { customerIds: ids };
   if (call.name === 'getCustomerAddresses') return { addressIds: ids };

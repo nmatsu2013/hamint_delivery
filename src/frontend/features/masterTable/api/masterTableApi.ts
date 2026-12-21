@@ -2,6 +2,7 @@ import { api } from '../../../lib/apiClient';
 import type {
   MasterRowsParams,
   MasterTableRowsResponse,
+  MasterTableRow,
   MasterTableSummary,
   MasterTableUpdateResponse,
 } from '../types/masterTable';
@@ -23,6 +24,16 @@ export function updateMasterRow(
 
 export function createMasterRow(tableName:string,values:Record<string,unknown>){
   return api.post<MasterTableUpdateResponse>(`/master/tables/${encodeURIComponent(tableName)}/rows`,{values});
+}
+
+export function importMasterRows(
+  tableName: string,
+  rows: Array<{ id?: string; values: Record<string, unknown> }>,
+) {
+  return api.post<{ items: MasterTableRow[]; created: number; updated: number }>(
+    `/master/tables/${encodeURIComponent(tableName)}/import`,
+    { rows },
+  );
 }
 
 export function getMasterRows(tableName: string, params: MasterRowsParams) {

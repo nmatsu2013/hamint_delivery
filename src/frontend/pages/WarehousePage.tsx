@@ -167,7 +167,8 @@ export function WarehousePage() {
             <div className="inline" style={{ marginTop: 16 }}>
               <span className="mono">{poDetailQuery.data.poNo}</span>
               <StatusPill status={poDetailQuery.data.status} />
-              <span className="subtle">納期回答：{formatDate(poDetailQuery.data.promisedDate)}</span>
+              <span className="subtle">納期予定日：{formatDate(poDetailQuery.data.scheduledShipDate ?? poDetailQuery.data.promisedDate)}</span>
+              <span className="subtle">納期確定日：{formatDate(poDetailQuery.data.confirmedShipDate ?? null)}</span>
             </div>
             <div className="table-wrap" style={{ marginTop: 12 }}>
               <table className="data-table">

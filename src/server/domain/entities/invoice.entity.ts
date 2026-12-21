@@ -31,8 +31,14 @@ export interface InvoiceLineEntity {
   shipmentLineId: string | null;
   amount: number;
   currency: string;
+  sourceAmount?: number;
+  sourceCurrency?: string;
+  exchangeRate?: number;
   productName?: string;
   quantity?: number;
+  annualDiscountRank?: string | null;
+  annualDiscountPerPiece?: number | null;
+  annualDiscountAmount?: number | null;
   isActive: boolean;
 }
 
@@ -52,6 +58,14 @@ export interface InvoiceEntity {
   invoiceNo: string;
   customerId: string;
   customerName?: string;
+  /** 請求先（GAP-01）。作成後はスナップショットを保持する。 */
+  billingAccountId?: string | null;
+  billingAccountName?: string | null;
+  invoiceAddresseeName?: string | null;
+  invoiceAddresseeAddress?: string | null;
+  invoiceAddresseeEmail?: string | null;
+  invoiceAddresseePostalCode?: string | null;
+  invoiceAddresseePaymentTerms?: string | null;
   invoiceDate: string;
   dueDate: string | null;
   invoiceType: InvoiceType;
@@ -81,6 +95,8 @@ export interface InvoiceSummaryEntity {
   id: string;
   invoiceNo: string;
   customerName: string;
+  billingAccountId?: string | null;
+  billingAccountName?: string | null;
   invoiceDate: string;
   dueDate: string | null;
   invoiceType: InvoiceType;
@@ -104,12 +120,19 @@ export interface CreateInvoiceInput {
   salesOrderId: string;
   invoiceDate?: string;
   dueDate?: string;
+  currency?: 'JPY' | 'USD' | 'KRW';
+  applyAnnualQuantityDiscount?: boolean;
 }
 
 export interface CreateMonthlyInvoiceInput {
-  customerId: string;
+  /** 旧API互換。billingAccountId とどちらか一方を指定する。 */
+  customerId?: string;
+  /** 月締めは請求先単位で集約する（GAP-01）。 */
+  billingAccountId?: string;
   billingMonth: string;
   invoiceDate?: string;
+  currency?: 'JPY' | 'USD' | 'KRW';
+  applyAnnualQuantityDiscount?: boolean;
 }
 
 export interface UpdateInvoiceSendingInput {
@@ -128,6 +151,14 @@ export interface RecordPaymentInput {
   paidDate: string;
   method?: string;
   fee?: number;
+}
+
+export interface UpdatePaymentInput {
+  paidAmount: number;
+  paidDate: string;
+  method?: string;
+  fee?: number;
+  reason: string;
 }
 
 export interface RecordPaymentResult {

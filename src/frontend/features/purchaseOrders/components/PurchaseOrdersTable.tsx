@@ -25,7 +25,8 @@ export function PurchaseOrdersTable({
             <th>受注番号</th>
             <th>仕入先</th>
             <th>発注日</th>
-            <th>納期回答</th>
+            <th>納期予定日</th>
+            <th>納期確定日</th>
             <th>状態</th>
             <th>箱</th>
             <th>PL</th>
@@ -42,7 +43,8 @@ export function PurchaseOrdersTable({
               <td className="mono">{po.salesOrderNo ?? '—'}</td>
               <td>{po.supplierName}</td>
               <td className="nowrap">{formatDate(po.orderedDate)}</td>
-              <td className="nowrap">{formatDate(po.promisedDate)}</td>
+              <td className="nowrap">{formatDate(po.scheduledShipDate ?? po.promisedDate)}</td>
+              <td className="nowrap">{formatDate(po.confirmedShipDate ?? null)}</td>
               <td>
                 <StatusPill status={po.status} />
               </td>

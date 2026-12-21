@@ -9,10 +9,12 @@ export const OPTION_LIST_KEYS = [
   'order_unit', // パウチ / 個 / 箱 …      → sales_order_lines.order_unit, quotation_lines.order_unit
   'order_channel', // mail / fax / line …     → sales_orders.order_channel, quotations.request_method
   'invoice_send_method', // mail / fax / 郵送 …     → invoices.send_method
+  'TransferMethod', // 銀行振込 …          → payments.method
   'carrier', // DHL / UPS / EMS / Fedex → shipments.carrier（直送のみ必須チェック）
   'mhlw_status',
   'customs_status',
   'note_tag',
+  'customer_alias_kind', // ja / kana / en / transfer / variant の表示用途
 ] as const;
 export type OptionListKey = (typeof OPTION_LIST_KEYS)[number];
 

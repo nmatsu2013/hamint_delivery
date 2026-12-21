@@ -1,10 +1,19 @@
 import { api } from '../../../lib/apiClient';
-import type { Invoice, InvoiceAmountHistory, InvoiceSummary, ListResponse } from '../../../types/api';
+import type {
+  BillingAccount,
+  Invoice,
+  InvoiceAmountHistory,
+  InvoiceDocument,
+  InvoiceSendHistory,
+  InvoiceSummary,
+  ListResponse,
+} from '../../../types/api';
 
 export function getInvoices(
   params: {
     status?: string;
     customerId?: string;
+    billingAccountId?: string;
     orderDateFrom?: string;
     orderDateTo?: string;
     invoiceType?: 'per_order' | 'monthly';
@@ -17,6 +26,7 @@ export function getInvoices(
   const query = new URLSearchParams();
   if (params.status) query.set('status', params.status);
   if (params.customerId) query.set('customerId', params.customerId);
+  if (params.billingAccountId) query.set('billingAccountId', params.billingAccountId);
   if (params.orderDateFrom) query.set('orderDateFrom', params.orderDateFrom);
   if (params.orderDateTo) query.set('orderDateTo', params.orderDateTo);
   if (params.invoiceType) query.set('invoiceType', params.invoiceType);
@@ -44,22 +54,76 @@ export function createInvoice(payload: {
   salesOrderId: string;
   invoiceDate?: string;
   dueDate?: string;
+  currency?: 'JPY' | 'USD' | 'KRW';
+  applyAnnualQuantityDiscount?: boolean;
 }) {
   return api.post<Invoice>('/invoices', payload);
 }
 
+export function previewInvoice(payload: {
+  salesOrderId: string;
+  invoiceDate?: string;
+  currency: 'JPY' | 'USD' | 'KRW';
+  applyAnnualQuantityDiscount?: boolean;
+}) {
+  return api.post<{
+    subtotal: number;
+    tax: number;
+    total: number;
+    currency: string;
+    conversions: Array<{ sourceCurrency: string; targetCurrency: string; rate: number }>;
+  }>('/invoices/preview', payload);
+}
+
 export function createMonthlyInvoice(payload: {
-  customerId: string;
+  customerId?: string;
+  billingAccountId?: string;
   billingMonth: string;
   invoiceDate?: string;
+  currency?: 'JPY' | 'USD' | 'KRW';
+  applyAnnualQuantityDiscount?: boolean;
 }) {
   return api.post<Invoice>('/invoices/monthly', payload);
+}
+
+export function getBillingAccountsForInvoices() {
+  return api.get<{ items: BillingAccount[] }>('/billing-accounts');
+}
+
+export function getInvoiceDocuments(invoiceId: string) {
+  return api.get<{ items: InvoiceDocument[] }>(`/invoices/${invoiceId}/documents`);
+}
+
+export function generateInvoiceDocument(invoiceId: string, note?: string | null) {
+  return api.post<InvoiceDocument>(`/invoices/${invoiceId}/documents`, { note: note ?? null });
+}
+
+export function getInvoiceDocument(invoiceId: string, documentId: string) {
+  return api.get<InvoiceDocument>(`/invoices/${invoiceId}/documents/${documentId}`);
+}
+
+export function getInvoiceSendHistory(invoiceId: string) {
+  return api.get<{ items: InvoiceSendHistory[] }>(`/invoices/${invoiceId}/send-history`);
+}
+
+export function addInvoiceSendHistory(
+  invoiceId: string,
+  payload: {
+    invoiceDocumentId?: string | null;
+    sentAt?: string;
+    sendMethod?: string | null;
+    destination?: string | null;
+    note?: string | null;
+  },
+) {
+  return api.post<InvoiceSendHistory>(`/invoices/${invoiceId}/send-history`, payload);
 }
 
 export function updateInvoiceSending(
   id: string,
   payload: {
     amount?: number;
+    changeReason?: string;
     sentDate?: string | null;
     sendMethod?: string | null;
     documentUrl?: string | null;
@@ -91,4 +155,16 @@ export function recordPayment(
     `/invoices/${invoiceId}/payments`,
     payload,
   );
+}
+
+export function updatePayment(
+  invoiceId: string,
+  paymentId: string,
+  payload: { paidAmount: number; paidDate: string; method?: string; fee?: number; reason: string },
+) {
+  return api.patch<Invoice>(`/invoices/${invoiceId}/payments/${paymentId}`, payload);
+}
+
+export function cancelPayment(invoiceId: string, paymentId: string, reason: string) {
+  return api.post<Invoice>(`/invoices/${invoiceId}/payments/${paymentId}/cancel`, { reason });
 }

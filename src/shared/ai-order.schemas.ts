@@ -36,7 +36,7 @@ export const aiOrderDraftSchema = z
     customerName: z.string().trim().min(1).max(200),
     shipToId: uuid,
     shipToName: z.string().trim().min(1).max(200),
-    requestedDate: dateString.optional(),
+    customerRequestNote: z.string().max(2000).optional(),
     note: z.string().max(2000).optional(),
     salesRep: z.string().trim().max(100).nullable().optional(),
     orderChannel: z.string().trim().min(1).max(100),
@@ -86,22 +86,22 @@ export const aiPurchaseOrderDocumentDraftSchema = z
   })
   .strict();
 
-const searchArgsSchema = z
+const prepareOrderDraftArgsSchema = z
   .object({
-    keyword: z.string().trim().min(1).max(100),
-    limit: z.number().int().min(1).max(20).optional(),
+    customerKeyword: z.string().trim().min(1).max(100),
+    shipToKeyword: z.string().trim().min(1).max(100).optional(),
+    orderChannel: z.string().trim().min(1).max(100),
+    customerRequestNote: z.string().trim().max(500).optional(),
+    lines: z.array(z.object({
+      productKeyword: z.string().trim().min(1).max(100),
+      quantity: z.number().int().min(1).max(999_999),
+    }).strict()).min(1).max(50),
   })
   .strict();
 
-const addressesArgsSchema = z.object({ customerId: uuid }).strict();
-const priceArgsSchema = z.object({ customerId: uuid, productId: uuid }).strict();
-const inspectBusinessSchemaArgsSchema = z
-  .object({ table: z.string().trim().min(1).max(100).optional() })
-  .strict();
-const queryBusinessDatabaseArgsSchema = z
+const preparePurchaseOrderDocumentDraftArgsSchema = z
   .object({
-    sql: z.string().trim().min(1).max(8000),
-    params: z.array(z.union([z.string().max(2000), z.number(), z.boolean(), z.null()])).max(50).optional(),
+    purchaseOrderNo: z.string().trim().min(1).max(100),
   })
   .strict();
 
@@ -125,26 +125,14 @@ export const askUserArgsSchema = z
 
 /** Tool名ごとの引数スキーマ。 */
 export const toolArgsSchemas = {
-  inspectBusinessSchema: inspectBusinessSchemaArgsSchema,
-  queryBusinessDatabase: queryBusinessDatabaseArgsSchema,
-  searchCustomers: searchArgsSchema,
-  getCustomerAddresses: addressesArgsSchema,
-  searchProducts: searchArgsSchema,
-  getPrice: priceArgsSchema,
-  fillOrderForm: aiOrderDraftModelSchema,
-  fillPurchaseOrderDocumentForm: aiPurchaseOrderDocumentDraftSchema,
+  prepareOrderDraft: prepareOrderDraftArgsSchema,
+  preparePurchaseOrderDocumentDraft: preparePurchaseOrderDocumentDraftArgsSchema,
   askUser: askUserArgsSchema,
 } as const;
 
 export const AI_ORDER_TOOL_NAMES: readonly ToolName[] = [
-  'inspectBusinessSchema',
-  'queryBusinessDatabase',
-  'searchCustomers',
-  'getCustomerAddresses',
-  'searchProducts',
-  'getPrice',
-  'fillOrderForm',
-  'fillPurchaseOrderDocumentForm',
+  'prepareOrderDraft',
+  'preparePurchaseOrderDocumentDraft',
   'askUser',
 ];
 
@@ -153,16 +141,8 @@ export function isKnownToolName(name: string): name is ToolName {
 }
 
 export const toolCallSchema = z.discriminatedUnion('name', [
-  z.object({ id: z.string().min(1).max(200), name: z.literal('inspectBusinessSchema'), args: inspectBusinessSchemaArgsSchema }).strict(),
-  z.object({ id: z.string().min(1).max(200), name: z.literal('queryBusinessDatabase'), args: queryBusinessDatabaseArgsSchema }).strict(),
-  z.object({ id: z.string().min(1).max(200), name: z.literal('searchCustomers'), args: searchArgsSchema }).strict(),
-  z
-    .object({ id: z.string().min(1).max(200), name: z.literal('getCustomerAddresses'), args: addressesArgsSchema })
-    .strict(),
-  z.object({ id: z.string().min(1).max(200), name: z.literal('searchProducts'), args: searchArgsSchema }).strict(),
-  z.object({ id: z.string().min(1).max(200), name: z.literal('getPrice'), args: priceArgsSchema }).strict(),
-  z.object({ id: z.string().min(1).max(200), name: z.literal('fillOrderForm'), args: aiOrderDraftSchema }).strict(),
-  z.object({ id: z.string().min(1).max(200), name: z.literal('fillPurchaseOrderDocumentForm'), args: aiPurchaseOrderDocumentDraftSchema }).strict(),
+  z.object({ id: z.string().min(1).max(200), name: z.literal('prepareOrderDraft'), args: prepareOrderDraftArgsSchema }).strict(),
+  z.object({ id: z.string().min(1).max(200), name: z.literal('preparePurchaseOrderDocumentDraft'), args: preparePurchaseOrderDocumentDraftArgsSchema }).strict(),
   z.object({ id: z.string().min(1).max(200), name: z.literal('askUser'), args: askUserArgsSchema }).strict(),
 ]);
 
@@ -234,14 +214,7 @@ export const aiChatMessageSchema = z
     toolCallId: z.string().max(200).optional(),
     toolName: z
       .enum([
-        'inspectBusinessSchema',
-        'queryBusinessDatabase',
-        'searchCustomers',
-        'getCustomerAddresses',
-        'searchProducts',
-        'getPrice',
-        'fillOrderForm',
-        'fillPurchaseOrderDocumentForm',
+        'prepareOrderDraft',
         'askUser',
       ])
       .optional(),

@@ -28,6 +28,10 @@ interface PoRow {
   supplier_name?: string;
   ordered_date: string;
   promised_date: string | null;
+  scheduled_ship_date: string | null;
+  confirmed_ship_date: string | null;
+  cancel_reason: string | null;
+  cancelled_at: string | null;
   currency: string;
   total_amount: string;
   status: string;
@@ -162,6 +166,10 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
       supplierName: row.supplier_name,
       orderedDate: row.ordered_date,
       promisedDate: row.promised_date,
+      scheduledShipDate: row.scheduled_ship_date ?? row.promised_date,
+      confirmedShipDate: row.confirmed_ship_date,
+      cancelReason: row.cancel_reason,
+      cancelledAt: row.cancelled_at,
       currency: row.currency,
       totalAmount: toNumber(row.total_amount),
       status: normalizePurchaseOrderStatus(row.status),
@@ -191,15 +199,18 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
   async save(po: PurchaseOrderEntity): Promise<void> {
     await this.db.query(
       `insert into purchase_orders
-        (id, po_no, supplier_id, ordered_date, promised_date, currency, total_amount, status, note,
+        (id, po_no, supplier_id, ordered_date, promised_date, scheduled_ship_date,
+         confirmed_ship_date, currency, total_amount, status, note,
          box_status, packing_list_status, payoneer_submitted_date, is_active)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true)`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,true)`,
       [
         po.id,
         po.poNo,
         po.supplierId,
         po.orderedDate,
-        po.promisedDate,
+        po.scheduledShipDate,
+        po.scheduledShipDate,
+        po.confirmedShipDate,
         po.currency,
         po.totalAmount,
         po.status,
@@ -239,6 +250,37 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
     );
   }
 
+  async cancel(id: string, reason: string, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update purchase_orders
+       set status = '取消', cancel_reason = $2, cancelled_at = now(), updated_by = $3
+       where id = $1`,
+      [id, reason, actorId ?? null],
+    );
+  }
+
+  async findWorkflowSignals(id: string): Promise<{
+    lines: PurchaseOrderLineEntity[];
+    hasShippedTransport: boolean;
+  } | null> {
+    const po = await this.db.query<{ id: string }>(
+      `select id from purchase_orders where id = $1 and is_active`,
+      [id],
+    );
+    if (!po.rows[0]) return null;
+    const lines = await this.findLinesByOrderId(id);
+    const shipped = await this.db.query<{ exists: boolean }>(
+      `select exists(
+         select 1 from shipments
+         where purchase_order_id = $1 and is_active
+           and direction in ('international', 'direct')
+           and shipped_date is not null
+       ) as exists`,
+      [id],
+    );
+    return { lines, hasShippedTransport: shipped.rows[0]?.exists ?? false };
+  }
+
   async updateManagement(
     id: string,
     input: UpdatePurchaseOrderManagementInput,
@@ -266,12 +308,13 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
   async updateEditable(id: string, input: UpdatePurchaseOrderInput, actorId?: string): Promise<void> {
     const totalAmount = input.lines.reduce((total, line) => total + line.quantity * line.unitCost, 0);
     await this.db.query(
-      `update purchase_orders set supplier_id=$2, ordered_date=$3, promised_date=$4, status=$5,
+      `update purchase_orders set supplier_id=$2, ordered_date=$3, scheduled_ship_date=$4,
+         confirmed_ship_date=$5, promised_date=$4,
          currency=$6, total_amount=$7, note=$8, box_status=$9, packing_list_status=$10,
          payoneer_submitted_date=$11, updated_by=$12
        where id=$1 and is_active`,
-      [id, input.supplierId, input.orderedDate, input.promisedDate, input.status, input.currency,
-       totalAmount, input.note, input.boxStatus, input.packingListStatus,
+      [id, input.supplierId, input.orderedDate, input.scheduledShipDate, input.confirmedShipDate,
+       input.currency, totalAmount, input.note, input.boxStatus, input.packingListStatus,
        input.payoneerSubmittedDate, actorId ?? null],
     );
     for (const line of input.lines) {
@@ -281,6 +324,28 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
         [line.id, id, line.quantity, line.unitCost, input.currency, actorId ?? null],
       );
     }
+  }
+
+  async addLines(id: string, lines: PurchaseOrderLineEntity[], actorId?: string): Promise<void> {
+    for (const line of lines) {
+      await this.db.query(
+        `insert into purchase_order_lines
+          (id, purchase_order_id, product_id, quantity, unit_cost, currency,
+           sales_order_line_id, applied_hs_code, duty_rate, duty_amount, duty_currency,
+           is_active, created_by, updated_by)
+         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,true,$12,$12)`,
+        [line.id, id, line.productId, line.quantity, line.unitCost, line.currency,
+         line.salesOrderLineId, line.appliedHsCode, line.dutyRate, line.dutyAmount,
+         line.dutyCurrency, actorId ?? null],
+      );
+    }
+    await this.db.query(
+      `update purchase_orders po set total_amount = (
+         select coalesce(sum(quantity * unit_cost), 0)
+         from purchase_order_lines where purchase_order_id = po.id and is_active
+       ), updated_by = $2 where po.id = $1`,
+      [id, actorId ?? null],
+    );
   }
 
   async updateReceived(orderLineId: string, data: ReceiveUpdateData): Promise<void> {
@@ -419,6 +484,8 @@ export class PgPurchaseOrderRepository implements IPurchaseOrderRepository {
       supplierName: row.supplier_name ?? '',
       orderedDate: row.ordered_date,
       promisedDate: row.promised_date,
+      scheduledShipDate: row.scheduled_ship_date ?? row.promised_date,
+      confirmedShipDate: row.confirmed_ship_date,
       currency: row.currency,
       totalAmount: toNumber(row.total_amount),
       status: normalizePurchaseOrderStatus(row.status) as PurchaseOrderStatus,

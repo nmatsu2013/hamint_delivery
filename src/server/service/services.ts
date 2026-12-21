@@ -1,6 +1,5 @@
 import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.js';
 import type { AiOrderService } from './ai-order.service.js';
-import type { AiBusinessDataService } from './ai-business-data.service.js';
 import { AuditLogService } from './audit-log.service.js';
 import { BillingService } from './billing.service.js';
 import { DashboardService } from './dashboard.service.js';
@@ -18,6 +17,8 @@ import { WarehouseService } from './warehouse.service.js';
 import { PaymentImportService } from './payment-import.service.js';
 import { TodoTaskService } from './todo-task.service.js';
 import { PurchaseOrderDocumentService } from './purchase-order-document.service.js';
+import { OrderDocumentService } from './order-document.service.js';
+import { SimpleOrderDocumentExtractor } from '../adapter/order-document-extractor.js';
 
 export interface Services {
   salesOrders: SalesOrderService;
@@ -37,10 +38,10 @@ export interface Services {
   paymentImports: PaymentImportService;
   todoTasks: TodoTaskService;
   purchaseOrderDocuments: PurchaseOrderDocumentService;
+  /** 注文書ファイルの添付・抽出（GAP-08）。 */
+  orderDocuments: OrderDocumentService;
   /** AI_ORDER_ENABLED=true のときだけruntimeで組み立てる。 */
   aiOrder?: AiOrderService;
-  /** AI_ORDER_ENABLED=true のときだけruntimeで組み立てる読み取り専用業務DB検索。 */
-  aiBusinessData?: AiBusinessDataService;
 }
 
 export function createServices(uow: IUnitOfWork): Services {
@@ -65,5 +66,6 @@ export function createServices(uow: IUnitOfWork): Services {
     paymentImports: new PaymentImportService(uow,billing,masterData),
     todoTasks: new TodoTaskService(uow),
     purchaseOrderDocuments: new PurchaseOrderDocumentService(uow),
+    orderDocuments: new OrderDocumentService(new SimpleOrderDocumentExtractor(), uow),
   };
 }

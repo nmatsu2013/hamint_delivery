@@ -125,6 +125,9 @@ function renderDrawerValue(column: MasterTableColumn, row: MasterTableRow) {
       </div>
     );
   }
+  if (display) {
+    return <span>{display}</span>;
+  }
   const formatted = formatMasterValue(column, value, row.values);
   return (
     <span

@@ -39,6 +39,7 @@ const SavePurchaseOrderDocumentSchema = z.object({
 const ListQuerySchema = z.object({
   search: z.string().optional(),
   status: z.enum(['下書き', '確定']).optional(),
+  customerId: z.string().uuid().optional(),
   limit: z.coerce.number().int().positive().max(200).optional(),
   offset: z.coerce.number().int().min(0).optional(),
 });

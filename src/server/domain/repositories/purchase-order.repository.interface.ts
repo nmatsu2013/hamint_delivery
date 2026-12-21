@@ -34,6 +34,7 @@ export interface IPurchaseOrderRepository {
   generatePoNo(date: Date): Promise<string>;
   save(po: PurchaseOrderEntity): Promise<void>;
   updateStatus(id: string, status: string, actorId?: string): Promise<void>;
+  cancel(id: string, reason: string, actorId?: string): Promise<void>;
   updateManagement(
     id: string,
     input: UpdatePurchaseOrderManagementInput,
@@ -41,8 +42,14 @@ export interface IPurchaseOrderRepository {
   ): Promise<void>;
   supplierExists(id: string): Promise<boolean>;
   updateEditable(id: string, input: UpdatePurchaseOrderInput, actorId?: string): Promise<void>;
+  addLines(id: string, lines: PurchaseOrderLineEntity[], actorId?: string): Promise<void>;
   updateReceived(orderLineId: string, data: ReceiveUpdateData): Promise<void>;
   hasActiveDownstream(id: string): Promise<boolean>;
   delete(id: string, actorId?: string): Promise<void>;
+  /** 状態導出に必要な明細と輸送発送有無を取得する。 */
+  findWorkflowSignals(id: string): Promise<{
+    lines: PurchaseOrderLineEntity[];
+    hasShippedTransport: boolean;
+  } | null>;
   list(params: PurchaseOrderListParams): Promise<{ items: PurchaseOrderSummaryEntity[]; total: number }>;
 }

@@ -6,7 +6,6 @@ import { DynamoAiSessionRepository } from './repository/dynamo-ai-session.reposi
 import { PgAiSessionRepository } from './repository/pg-ai-session.repository.js';
 import { PgUnitOfWork } from './repository/pg-unit-of-work.js';
 import { AiOrderService } from './service/ai-order.service.js';
-import { AiBusinessDataService } from './service/ai-business-data.service.js';
 import { createServices } from './service/services.js';
 
 const env = loadEnv();
@@ -61,11 +60,10 @@ if (env.AI_ORDER_ENABLED) {
     {
       userDailyLimit: env.USER_DAILY_LIMIT,
       globalDailyLimit: env.GLOBAL_DAILY_LIMIT,
-      sessionTtlSeconds: env.AI_SESSION_TTL_SECONDS,
+      sessionTtlSeconds: Math.min(env.AI_SESSION_TTL_SECONDS, 3_600),
       maxSteps: env.AI_MAX_STEPS,
     },
   );
-  services.aiBusinessData = new AiBusinessDataService(database.pool);
 }
 
 const app = createApp(services, env);

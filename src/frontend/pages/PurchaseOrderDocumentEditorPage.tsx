@@ -261,22 +261,22 @@ export function PurchaseOrderDocumentEditorPage() {
 
         <div className="purchase-document-parties">
           <div className="purchase-document-party-block">
-            <label>宛先 <em>必須</em><input value={form.supplierName} placeholder="〇〇株式会社 御中" onChange={(e) => setForm({ ...form, supplierName: e.target.value })} /></label>
-            <label>ご担当者<input value={form.supplierContact ?? ''} placeholder="ご担当者名" onChange={(e) => setForm({ ...form, supplierContact: e.target.value })} /></label>
-            <label>電話番号<input value={form.supplierTel ?? ''} placeholder="00-0000-0000" onChange={(e) => setForm({ ...form, supplierTel: e.target.value })} /></label>
+            <label className="purchase-document-field purchase-document-field-primary"><span className="purchase-document-field-label">宛先 <em>必須</em></span><input value={form.supplierName} onChange={(e) => setForm({ ...form, supplierName: e.target.value })} /></label>
+            <label className="purchase-document-field"><span className="purchase-document-field-label">ご担当者</span><input value={form.supplierContact ?? ''} onChange={(e) => setForm({ ...form, supplierContact: e.target.value })} /></label>
+            <label className="purchase-document-field"><span className="purchase-document-field-label">電話番号</span><input value={form.supplierTel ?? ''} onChange={(e) => setForm({ ...form, supplierTel: e.target.value })} /></label>
           </div>
           <div className="purchase-document-party-block issuer">
-            <label>発行元 <em>必須</em><input value={form.issuerName} onChange={(e) => setForm({ ...form, issuerName: e.target.value })} /></label>
-            <label>担当者<input value={form.issuerContact ?? ''} placeholder="担当者名" onChange={(e) => setForm({ ...form, issuerContact: e.target.value })} /></label>
-            <label>電話番号<input value={form.issuerTel ?? ''} placeholder="00-0000-0000" onChange={(e) => setForm({ ...form, issuerTel: e.target.value })} /></label>
+            <label className="purchase-document-field purchase-document-field-primary"><span className="purchase-document-field-label">発行元 <em>必須</em></span><input value={form.issuerName} onChange={(e) => setForm({ ...form, issuerName: e.target.value })} /></label>
+            <label className="purchase-document-field"><span className="purchase-document-field-label">担当者</span><input value={form.issuerContact ?? ''} onChange={(e) => setForm({ ...form, issuerContact: e.target.value })} /></label>
+            <label className="purchase-document-field"><span className="purchase-document-field-label">電話番号</span><input value={form.issuerTel ?? ''} onChange={(e) => setForm({ ...form, issuerTel: e.target.value })} /></label>
           </div>
         </div>
 
         <div className="purchase-document-date-grid">
-          <label>発注日<input type="date" value={form.orderDate} onChange={(e) => setForm({ ...form, orderDate: e.target.value })} /></label>
-          <label>出荷予定日<input type="date" value={form.shippingDate ?? ''} onChange={(e) => setForm({ ...form, shippingDate: e.target.value || null })} /></label>
-          <label>納品希望日<input type="date" value={form.reservationDate ?? ''} onChange={(e) => setForm({ ...form, reservationDate: e.target.value || null })} /></label>
-          <label>通貨<input value={form.currency} maxLength={3} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></label>
+          <label className="purchase-document-field"><span className="purchase-document-field-label">発注日</span><input type="date" value={form.orderDate} onChange={(e) => setForm({ ...form, orderDate: e.target.value })} /></label>
+          <label className="purchase-document-field"><span className="purchase-document-field-label">出荷予定日</span><input className={form.shippingDate ? undefined : 'is-empty'} type="date" value={form.shippingDate ?? ''} onChange={(e) => setForm({ ...form, shippingDate: e.target.value || null })} /></label>
+          <label className="purchase-document-field"><span className="purchase-document-field-label">納品希望日</span><input className={form.reservationDate ? undefined : 'is-empty'} type="date" value={form.reservationDate ?? ''} onChange={(e) => setForm({ ...form, reservationDate: e.target.value || null })} /></label>
+          <label className="purchase-document-field"><span className="purchase-document-field-label">通貨</span><input value={form.currency} maxLength={3} onChange={(e) => setForm({ ...form, currency: e.target.value.toUpperCase() })} /></label>
         </div>
 
         <div className="purchase-document-delivery">
@@ -285,10 +285,10 @@ export function PurchaseOrderDocumentEditorPage() {
             {linkedSalesOrderNo ? (
               <div className="purchase-document-linked-order">紐付け受注：<strong>{linkedSalesOrderNo}</strong></div>
             ) : null}
-            <label>会社・クリニック名<input value={form.recipientCompany ?? ''} onChange={(e) => setForm({ ...form, recipientCompany: e.target.value })} /></label>
-            <label>受取人<input value={form.recipientName ?? ''} onChange={(e) => setForm({ ...form, recipientName: e.target.value })} /></label>
-            <label className="wide">住所<textarea rows={2} value={form.recipientAddress ?? ''} onChange={(e) => setForm({ ...form, recipientAddress: e.target.value })} /></label>
-            <label>電話番号<input value={form.recipientTel ?? ''} onChange={(e) => setForm({ ...form, recipientTel: e.target.value })} /></label>
+            <label className="purchase-document-field purchase-document-field-primary"><span className="purchase-document-field-label">会社・クリニック名</span><input value={form.recipientCompany ?? ''} onChange={(e) => setForm({ ...form, recipientCompany: e.target.value })} /></label>
+            <label className="purchase-document-field"><span className="purchase-document-field-label">受取人</span><input value={form.recipientName ?? ''} onChange={(e) => setForm({ ...form, recipientName: e.target.value })} /></label>
+            <label className="purchase-document-field wide"><span className="purchase-document-field-label">住所</span><textarea rows={2} value={form.recipientAddress ?? ''} onChange={(e) => setForm({ ...form, recipientAddress: e.target.value })} /></label>
+            <label className="purchase-document-field"><span className="purchase-document-field-label">電話番号</span><input value={form.recipientTel ?? ''} onChange={(e) => setForm({ ...form, recipientTel: e.target.value })} /></label>
           </div>
         </div>
 
@@ -301,7 +301,7 @@ export function PurchaseOrderDocumentEditorPage() {
               {lines.map((line, index) => (
                 <tr key={line.key}>
                   <td>{index + 1}</td>
-                  <td><input aria-label={`${index + 1}行目の品名`} value={line.productName} placeholder="品名を入力" onChange={(e) => updateLine(index, { productName: e.target.value })} /><input className="line-note" aria-label={`${index + 1}行目の仕様`} value={line.lineNote} placeholder="仕様・補足" onChange={(e) => updateLine(index, { lineNote: e.target.value })} /></td>
+                  <td><input aria-label={`${index + 1}行目の品名`} value={line.productName} onChange={(e) => updateLine(index, { productName: e.target.value })} /><input className="line-note" aria-label={`${index + 1}行目の仕様`} value={line.lineNote} onChange={(e) => updateLine(index, { lineNote: e.target.value })} /></td>
                   <td><input aria-label={`${index + 1}行目の品番`} value={line.productCode} onChange={(e) => updateLine(index, { productCode: e.target.value })} /></td>
                   <td><input aria-label={`${index + 1}行目の数量`} type="number" min="0.01" step="0.01" value={line.quantity} onChange={(e) => updateLine(index, { quantity: e.target.value })} /></td>
                   <td><input aria-label={`${index + 1}行目の単価`} type="number" min="0" step="0.01" value={line.unitPrice} onChange={(e) => updateLine(index, { unitPrice: e.target.value })} /></td>
@@ -317,7 +317,7 @@ export function PurchaseOrderDocumentEditorPage() {
 
         <div className="purchase-document-note">
           <div className="purchase-document-section-label">備考</div>
-          <textarea rows={4} value={form.note ?? ''} placeholder="配送方法、請求方法、その他の連絡事項を入力" onChange={(e) => setForm({ ...form, note: e.target.value })} />
+          <textarea rows={4} value={form.note ?? ''} onChange={(e) => setForm({ ...form, note: e.target.value })} />
         </div>
       </section>
 

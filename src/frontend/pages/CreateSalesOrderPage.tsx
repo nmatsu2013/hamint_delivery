@@ -88,8 +88,8 @@ export function CreateSalesOrderPage() {
   const handoffDraft = handoffRef.current;
   const [customerId, setCustomerId] = useState(handoffDraft?.customerId ?? '');
   const [shipToId, setShipToId] = useState(handoffDraft?.shipToId ?? '');
-  const [requestedDate, setRequestedDate] = useState(
-    handoffDraft?.requestedDate ?? todayInputValue(),
+  const [customerRequestNote, setCustomerRequestNote] = useState(
+    handoffDraft?.customerRequestNote ?? '',
   );
   const [note, setNote] = useState(handoffDraft?.note ?? '');
   const [salesRep, setSalesRep] = useState<string | null>(handoffDraft?.salesRep ?? null);
@@ -333,7 +333,7 @@ export function CreateSalesOrderPage() {
     createMutation.mutate({
       customerId,
       shipToId,
-      requestedDate: requestedDate || undefined,
+      customerRequestNote: customerRequestNote || undefined,
       note: note || undefined,
       salesRep,
       orderChannel,
@@ -430,13 +430,15 @@ export function CreateSalesOrderPage() {
             <span className="field-hint">既定の配送先が初期選択されます。</span>
           </div>
           <div className="field">
-            <label htmlFor="requestedDate">希望納期</label>
+            <label htmlFor="customerRequestNote">顧客希望（経過メモ）</label>
             <input
-              id="requestedDate"
-              type="date"
-              value={requestedDate}
-              onChange={(event) => setRequestedDate(event.target.value)}
+              id="customerRequestNote"
+              type="text"
+              value={customerRequestNote}
+              placeholder="例：年内希望、12月20日頃まとめて"
+              onChange={(event) => setCustomerRequestNote(event.target.value)}
             />
+            <span className="field-hint">保存後に経過メモとして登録されます。</span>
           </div>
           <div className="field">
             <label htmlFor="salesRep">営業担当</label>
@@ -484,19 +486,6 @@ export function CreateSalesOrderPage() {
             受注明細
           </h2>
           <div className="inline" style={{ gap: 8 }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              disabled={!customerId}
-              title={customerId ? '顧客別価格を別タブで開きます' : '先に顧客を選択してください'}
-              onClick={() => {
-                if (customerId) {
-                  window.open(`/master?table=customer_prices&customerId=${customerId}`, '_blank', 'noopener');
-                }
-              }}
-            >
-              顧客別価格を確認
-            </button>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -621,16 +610,6 @@ export function CreateSalesOrderPage() {
                     : '—'}
               </span>
               <span className="subtle">{priceSourceLabel(line)}</span>
-              {customerId ? (
-                <a
-                  className="subtle"
-                  href={`/master?table=customer_discount_rates&customerId=${customerId}`}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  年間割引を確認
-                </a>
-              ) : null}
               <span className="subtle">金額</span>
               <span className="amount">
                 {formatCurrency(line.quantity * (line.unitPrice ?? 0), 'JPY')}
@@ -666,7 +645,7 @@ export function CreateSalesOrderPage() {
         open={searchLineKey !== null}
         customerId={customerId}
         customerName={customerName}
-        date={(handoffDraft?.requestedDate ?? requestedDate) || undefined}
+        date={undefined}
         onClose={() => {
           setSearchLineKey(null);
           window.setTimeout(() => searchTriggerRef.current?.focus(), 0);

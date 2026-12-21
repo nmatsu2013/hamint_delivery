@@ -81,6 +81,7 @@ function mapPaymentStatus(value: unknown): PaymentStatusLabel {
 interface OrderRow {
   id: string;
   order_no: string;
+  reception_no: string | number | null;
   order_date: string;
   customer_id: string;
   clinic_name: string;
@@ -198,6 +199,7 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
     return {
       id: row.id,
       orderNo: row.order_no,
+      receptionNo: row.reception_no == null ? undefined : toNumber(row.reception_no),
       orderDate: row.order_date,
       customerId: row.customer_id,
       customerName: row.clinic_name,
@@ -313,6 +315,7 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       conditions.push(`(
         c.clinic_name ilike $${index}
         or so.order_no ilike $${index}
+        or so.reception_no::text ilike $${index}
         or so.sales_rep ilike $${index}
         or exists (
           select 1 from sales_order_lines sol3
@@ -332,22 +335,57 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
         line_count: string;
         total_count: string;
         status_notes: Array<{ notedOn: string; content: string }> | null;
+        scheduled_ship_date: string | null;
+        confirmed_ship_date: string | null;
+        product_lines: Array<{
+          id: string;
+          productName: string;
+          productCode: string;
+          quantity: number;
+          orderUnit: string | null;
+          pieceQty: number | null;
+          lineStatus: string;
+        }> | null;
       }
     >(
       `select so.*, c.clinic_name, ca.ship_to_name,
               coalesce(l.quantity, 0) as quantity,
               l.main_product_name,
               coalesce(l.line_count, 0) as line_count,
+              coalesce(l.product_lines, '[]'::jsonb) as product_lines,
               coalesce(n.status_notes, '[]'::jsonb) as status_notes,
               count(*) over() as total_count,
-              ${paymentStatusSql()} as payment_status
+              ${paymentStatusSql()} as payment_status,
+              pod.scheduled_ship_date,
+              pod.confirmed_ship_date
        from sales_orders so
        join customers c on c.id = so.customer_id
        join customer_addresses ca on ca.id = so.ship_to_id
        left join lateral (
+         select max(po.scheduled_ship_date) as scheduled_ship_date,
+                max(po.confirmed_ship_date) as confirmed_ship_date
+         from sales_order_lines sol_po
+         join purchase_order_lines pol_po
+           on pol_po.sales_order_line_id = sol_po.id and pol_po.is_active
+         join purchase_orders po
+           on po.id = pol_po.purchase_order_id and po.is_active
+         where sol_po.sales_order_id = so.id and sol_po.is_active
+       ) pod on true
+       left join lateral (
          select sum(sol.quantity) as quantity,
                 (array_agg(p.product_name order by p.product_code, sol.id))[1] as main_product_name,
-                count(*) as line_count
+                count(*) as line_count,
+                jsonb_agg(
+                  jsonb_build_object(
+                    'id', sol.id,
+                    'productName', p.product_name,
+                    'productCode', p.product_code,
+                    'quantity', sol.quantity,
+                    'orderUnit', sol.order_unit,
+                    'pieceQty', sol.piece_qty,
+                    'lineStatus', sol.line_status
+                  ) order by p.product_code, sol.id
+                ) as product_lines
          from sales_order_lines sol
          join products p on p.id = sol.product_id
          where sol.sales_order_id = so.id and sol.is_active
@@ -370,12 +408,15 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
     const items = result.rows.map((row) => ({
       id: row.id,
       orderNo: row.order_no,
+      receptionNo: row.reception_no == null ? undefined : toNumber(row.reception_no),
       orderDate: row.order_date,
       customerId: row.customer_id,
       customerName: row.clinic_name,
       shipToId: row.ship_to_id,
       shipToName: row.ship_to_name,
       requestedDate: row.requested_date,
+      scheduledShipDate: row.scheduled_ship_date,
+      confirmedShipDate: row.confirmed_ship_date,
       status: normalizeSalesOrderStatus(row.status) as SalesOrderStatus,
       totalAmount: toNumber(row.total_amount),
       currency: row.currency,
@@ -385,13 +426,29 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       paymentStatus: mapPaymentStatus(row.payment_status),
       salesRep: row.sales_rep ?? null,
       statusNotes: row.status_notes ?? [],
+      productLines: (row.product_lines ?? []).map((line) => ({
+        ...line,
+        quantity: toNumber(line.quantity),
+        pieceQty: line.pieceQty == null ? null : toNumber(line.pieceQty),
+        lineStatus: normalizeSalesOrderLineStatus(line.lineStatus),
+      })),
     }));
     return { items, total: toNumber(result.rows[0]?.total_count) };
   }
 
-  async generateOrderNo(date: Date): Promise<string> {
+  async allocateReceptionNo(): Promise<number> {
+    const result = await this.db.query<{ reception_no: string }>(
+      `select nextval('sales_order_reception_seq') as reception_no`,
+    );
+    return toNumber(result.rows[0]?.reception_no, 1);
+  }
+
+  async generateOrderNo(date: Date, receptionNo?: number): Promise<string> {
     const ymd = date.toISOString().slice(2, 10).replace(/-/g, '');
     const prefix = `so${ymd}-`;
+    if (receptionNo !== undefined) {
+      return `${prefix}${String(receptionNo).padStart(6, '0')}`;
+    }
     await this.db.query(`select pg_advisory_xact_lock(hashtext($1))`, [prefix]);
     const result = await this.db.query<{ next: string }>(
       `select coalesce(max(substring(order_no from '[0-9]+$')::int), 0) + 1 as next
@@ -399,7 +456,7 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       [`${prefix}%`],
     );
     const next = toNumber(result.rows[0]?.next, 1);
-    return `${prefix}${String(next).padStart(2, '0')}`;
+    return `${prefix}${String(next).padStart(6, '0')}`;
   }
 
   async findByIdempotency(
@@ -421,14 +478,15 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
   async save(order: SalesOrderEntity, idempotency?: SalesOrderIdempotencyInput): Promise<void> {
     await this.db.query(
       `insert into sales_orders
-        (id, order_no, order_date, customer_id, ship_to_id, requested_date, status,
+        (id, order_no, reception_no, order_date, customer_id, ship_to_id, requested_date, status,
          total_amount, currency, note, sales_rep, order_channel, deal_type, billing_note,
          idempotency_key, idempotency_actor_id, idempotency_request_hash,
          is_active)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,true)`,
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,true)`,
       [
         order.id,
         order.orderNo,
+        order.receptionNo ?? null,
         order.orderDate,
         order.customerId,
         order.shipToId,
@@ -519,6 +577,54 @@ export class PgSalesOrderRepository implements ISalesOrderRepository {
       [lineIds],
     );
     return result.rows.map((row) => row.sales_order_id);
+  }
+
+  async insertLine(line: SalesOrderLineEntity, actorId?: string): Promise<void> {
+    await this.db.query(
+      `insert into sales_order_lines
+        (id, sales_order_id, product_id, quantity, unit_price, currency, line_status,
+         order_unit, piece_qty, product_note, stock_check_status, list_unit_price, discount_rate,
+         price_source, order_line_type, is_active, created_by, updated_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,true,$16,$16)`,
+      [
+        line.id, line.salesOrderId, line.productId, line.quantity, line.unitPrice, line.currency,
+        line.lineStatus, line.orderUnit, line.pieceQty, line.productNote, line.stockCheckStatus,
+        line.listUnitPrice ?? null, line.discountRate ?? null, line.priceSource ?? null,
+        line.orderLineType ?? 'product', actorId ?? null,
+      ],
+    );
+  }
+
+  async updateLine(line: SalesOrderLineEntity, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update sales_order_lines set
+         product_id = $3, quantity = $4, unit_price = $5, currency = $6,
+         order_unit = $7, piece_qty = $8, product_note = $9,
+         list_unit_price = $10, discount_rate = $11, price_source = $12,
+         order_line_type = $13, updated_by = $14
+       where id = $1 and sales_order_id = $2 and is_active`,
+      [
+        line.id, line.salesOrderId, line.productId, line.quantity, line.unitPrice, line.currency,
+        line.orderUnit, line.pieceQty, line.productNote, line.listUnitPrice ?? null,
+        line.discountRate ?? null, line.priceSource ?? null, line.orderLineType ?? 'product',
+        actorId ?? null,
+      ],
+    );
+  }
+
+  async cancelLines(orderId: string, lineIds: string[], actorId?: string): Promise<void> {
+    await this.db.query(
+      `update sales_order_lines set line_status = '取消', updated_by = $3
+       where sales_order_id = $1 and id = any($2::uuid[]) and is_active`,
+      [orderId, lineIds, actorId ?? null],
+    );
+  }
+
+  async updateTotalAmount(orderId: string, totalAmount: number, actorId?: string): Promise<void> {
+    await this.db.query(
+      `update sales_orders set total_amount = $2, updated_by = $3 where id = $1 and is_active`,
+      [orderId, totalAmount, actorId ?? null],
+    );
   }
 
   async cancel(id: string, actorId?: string): Promise<void> {

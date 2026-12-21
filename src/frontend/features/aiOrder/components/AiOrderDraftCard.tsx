@@ -46,8 +46,8 @@ export function AiOrderDraftCard({
           <dd>{draft.shipToName}</dd>
         </div>
         <div>
-          <dt>希望納期</dt>
-          <dd>{draft.requestedDate ?? '未指定'}</dd>
+          <dt>顧客希望（経過メモ）</dt>
+          <dd>{draft.customerRequestNote ?? '未指定'}</dd>
         </div>
         <div>
           <dt>受注方法</dt>

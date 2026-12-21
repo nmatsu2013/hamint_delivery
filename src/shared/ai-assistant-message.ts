@@ -6,28 +6,14 @@ export function normalizeAiAssistantMessage(
   const text = content?.trim() ?? '';
   if (!text || containsJapanese(text)) return text;
 
-  if (toolNames.includes('fillPurchaseOrderDocumentForm')) {
-    return '発注書作成画面に内容を反映します。';
+  if (toolNames.includes('prepareOrderDraft')) {
+    return '端末内で受注内容を照合します。';
   }
-  if (toolNames.includes('fillOrderForm')) {
-    return '受注内容を入力画面に反映します。';
+  if (toolNames.includes('preparePurchaseOrderDocumentDraft')) {
+    return '端末内で発注データを照合し、発注書へ反映します。';
   }
   if (toolNames.includes('askUser')) {
     return '確認が必要な項目があります。';
-  }
-  if (
-    toolNames.includes('inspectBusinessSchema') ||
-    toolNames.includes('queryBusinessDatabase') ||
-    /purchase\s+order/i.test(text)
-  ) {
-    return '発注データを確認します。';
-  }
-  if (
-    toolNames.some((name) =>
-      ['searchCustomers', 'getCustomerAddresses', 'searchProducts', 'getProductPrice'].includes(name),
-    )
-  ) {
-    return '必要な業務データを確認します。';
   }
   if (/fill|apply|reflect/i.test(text)) {
     return '入力画面に内容を反映します。';

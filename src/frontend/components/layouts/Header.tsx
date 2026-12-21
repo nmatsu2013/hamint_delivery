@@ -1,18 +1,88 @@
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { getAiFeatures } from '../../features/aiOrder/api/aiOrderApi';
 import { useAuthStore } from '../../store/authStore';
 
-const NAV_ITEMS = [
-  { to: '/todos', label: 'タスク一覧' },
-  { to: '/orders', label: '受注' },
-  { to: '/billing', label: '請求・入金' },
-  { to: '/purchase-orders', label: '発注' },
-  { to: '/purchase-documents', label: '発注書' },
-  { to: '/imports', label: '輸入' },
-  { to: '/customers', label: '顧客・医師' },
-  { to: '/master', label: 'マスタ管理' },
+interface NavItem {
+  to: string;
+  label: string;
+  icon: ReactNode;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  {
+    to: '/todos',
+    label: 'タスク一覧',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1s-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2Zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1Zm-1.5 14-3.5-3.5 1.41-1.41L10.5 14.17l5.09-5.09L17 10.5 10.5 17Z" />
+      </svg>
+    ),
+  },
+  {
+    to: '/orders',
+    label: '受注',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M7 18c-1.1 0-1.99.9-1.99 2S5.9 22 7 22s2-.9 2-2-.9-2-2-2Zm10 0c-1.1 0-1.99.9-1.99 2S15.9 22 17 22s2-.9 2-2-.9-2-2-2ZM7.16 14.26l.03-.12L8.1 12h7.45c.75 0 1.41-.41 1.75-1.03l3.58-6.49A1 1 0 0 0 20.01 3H5.21l-.94-2H1v2h2l3.6 7.59-1.35 2.44C4.52 14.37 5.48 16 7 16h12v-2H7.42c-.14 0-.25-.11-.26-.24Z" />
+      </svg>
+    ),
+  },
+  {
+    to: '/billing',
+    label: '請求・入金',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M19 2H5c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2Zm-3 9.5h-3v1.5h3v2h-3V18h-2v-3H8v-2h3v-1.5H8v-2h2.25L7.5 5h2.3l2.2 4.1L14.2 5h2.3l-2.75 4.5H16v2Z" />
+      </svg>
+    ),
+  },
+  {
+    to: '/purchase-orders',
+    label: '発注',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M20 8h-3V4H3c-1.1 0-2 .9-2 2v11h2c0 1.66 1.34 3 3 3s3-1.34 3-3h6c0 1.66 1.34 3 3 3s3-1.34 3-3h2v-5l-3-4ZM6 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5Zm13.5-9 1.96 2.5H17V9.5h2.5ZM18 18.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5Z" />
+      </svg>
+    ),
+  },
+  {
+    to: '/purchase-documents',
+    label: '発注書',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6Zm2 16H8v-2h8v2Zm0-4H8v-2h8v2Zm-3-5V3.5L18.5 9H13Z" />
+      </svg>
+    ),
+  },
+  {
+    to: '/imports',
+    label: '輸入',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5Z" />
+      </svg>
+    ),
+  },
+  {
+    to: '/customers',
+    label: '顧客',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4Zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4Z" />
+      </svg>
+    ),
+  },
+  {
+    to: '/master',
+    label: 'マスタ管理',
+    icon: (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.48.48 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.07.62-.07.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58ZM12 15.6A3.6 3.6 0 1 1 12 8.4a3.6 3.6 0 0 1 0 7.2Z" />
+      </svg>
+    ),
+  },
 ];
 
 const workflowImageUrl = new URL('../../../../help/flow.png', import.meta.url).href;
@@ -103,7 +173,8 @@ export function Header() {
             to={item.to}
             className={({ isActive }) => (isActive ? 'nav-link active' : 'nav-link')}
           >
-            {item.label}
+            {item.icon}
+            <span>{item.label}</span>
           </NavLink>
         ))}
       </nav>

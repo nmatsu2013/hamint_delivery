@@ -170,6 +170,13 @@ export class PgPurchaseOrderDocumentRepository implements IPurchaseOrderDocument
       values.push(params.status);
       conditions.push(`d.status = $${values.length}`);
     }
+    if (params.customerId) {
+      values.push(params.customerId);
+      conditions.push(`exists (
+        select 1 from sales_orders so
+        where so.id = d.sales_order_id and so.customer_id = $${values.length}
+      )`);
+    }
     values.push(params.limit, params.offset);
     const limitIndex = values.length - 1;
     const offsetIndex = values.length;

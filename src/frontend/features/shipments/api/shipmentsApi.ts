@@ -55,3 +55,7 @@ export function updateShipment(id: string, payload: UpdateShipmentPayload) {
 export function markShipmentDelivered(id: string, deliveredDate: string) {
   return api.patch<Shipment>(`/shipments/${id}/delivered`, { deliveredDate });
 }
+
+export function correctShipmentDeliveredDate(id: string, deliveredDate: string, reason: string) {
+  return api.patch<Shipment>(`/shipments/${id}/delivered-date`, { deliveredDate, reason });
+}

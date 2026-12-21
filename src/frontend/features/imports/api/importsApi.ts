@@ -3,11 +3,13 @@ import type { ImportApplication, ListResponse } from '../../../types/api';
 
 export function getImportApplications(params: {
   status?: string;
+  search?: string;
   limit?: number;
   offset?: number;
 } = {}) {
   const query = new URLSearchParams();
   if (params.status) query.set('status', params.status);
+  if (params.search) query.set('search', params.search);
   if (params.limit) query.set('limit', String(params.limit));
   if (params.offset) query.set('offset', String(params.offset));
   const suffix = query.toString() ? `?${query.toString()}` : '';
@@ -20,6 +22,8 @@ export function createImportApplication(payload: {
   appliedDate?: string;
   note?: string;
   customsBroker?: string;
+  carrier?: string | null;
+  costNote?: string | null;
   mhlwApplicationNo?: string;
   carrierSubmittedDate?: string;
   carrierBookedDate?: string;
@@ -37,6 +41,8 @@ export function updateImportApplicationStatus(
     note?: string;
     customsBroker?: string;
     importPermitDate?: string;
+    carrier?: string | null;
+    costNote?: string | null;
     mhlwApplicationNo?: string;
     carrierSubmittedDate?: string;
     carrierBookedDate?: string;

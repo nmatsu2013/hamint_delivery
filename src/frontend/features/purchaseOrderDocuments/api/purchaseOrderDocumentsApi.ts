@@ -7,10 +7,11 @@ import type {
   PurchaseOrderDocumentSummary,
 } from '../../../types/api';
 
-export function getPurchaseOrderDocuments(params: { search?: string; status?: string } = {}) {
+export function getPurchaseOrderDocuments(params: { search?: string; status?: string; customerId?: string } = {}) {
   const query = new URLSearchParams();
   if (params.search) query.set('search', params.search);
   if (params.status) query.set('status', params.status);
+  if (params.customerId) query.set('customerId', params.customerId);
   const suffix = query.toString();
   return api.get<ListResponse<PurchaseOrderDocumentSummary>>(`/purchase-order-documents${suffix ? `?${suffix}` : ''}`);
 }

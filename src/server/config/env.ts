@@ -37,7 +37,7 @@ const EnvSchema = z
       ),
     USER_DAILY_LIMIT: z.coerce.number().int().positive().default(20),
     GLOBAL_DAILY_LIMIT: z.coerce.number().int().positive().default(1000),
-    AI_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(86_400),
+    AI_SESSION_TTL_SECONDS: z.coerce.number().int().positive().default(3_600),
     AI_MAX_STEPS: z.coerce.number().int().positive().max(50).default(12),
     AI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(15_000),
     /**

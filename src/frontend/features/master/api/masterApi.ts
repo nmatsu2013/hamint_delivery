@@ -1,5 +1,5 @@
 import { api } from '../../../lib/apiClient';
-import type { Customer, CustomerAddress, CustomerAliasKind, CustomerInformationHistory, CustomerNameAlias, CustomerProfile, Doctor, DoctorInformationHistory, OrderProductSearchResponse, Product, ProfileImage, ProfileImageType } from '../../../types/api';
+import type { BillingAccount, Customer, CustomerAddress, CustomerAliasKind, CustomerInformationHistory, CustomerNameAlias, CustomerProfile, Doctor, DoctorInformationHistory, MedicalCorporation, OrderProductSearchResponse, Product, ProfileImage, ProfileImageType } from '../../../types/api';
 
 export function getCustomers() {
   return api.get<{ items: Customer[] }>('/customers');
@@ -17,8 +17,50 @@ export function getCustomerAddresses(customerId: string, signal?: AbortSignal) {
   return api.get<{ items: CustomerAddress[] }>(`/customers/${customerId}/addresses`, { signal });
 }
 
+export function getCustomerHierarchy() {
+  return api.get<{
+    customers: Customer[];
+    billingAccounts: BillingAccount[];
+    addresses: CustomerAddress[];
+  }>('/customer-hierarchy');
+}
+
 export function getProducts() {
   return api.get<{ items: Product[] }>('/products');
+}
+
+export function getBillingAccounts(search?: string) {
+  const suffix = search ? `?search=${encodeURIComponent(search)}` : '';
+  return api.get<{ items: BillingAccount[] }>(`/billing-accounts${suffix}`);
+}
+
+export function getBillingAccount(id: string) {
+  return api.get<BillingAccount>(`/billing-accounts/${id}`);
+}
+
+export function createBillingAccount(input: Record<string, unknown>) {
+  return api.post<BillingAccount>('/billing-accounts', input);
+}
+
+export function updateBillingAccount(id: string, input: Record<string, unknown>) {
+  return api.patch<BillingAccount>(`/billing-accounts/${id}`, input);
+}
+
+export function getMedicalCorporations(search?: string) {
+  const suffix = search ? `?search=${encodeURIComponent(search)}` : '';
+  return api.get<{ items: MedicalCorporation[] }>(`/medical-corporations${suffix}`);
+}
+
+export function createMedicalCorporation(input: Record<string, unknown>) {
+  return api.post<MedicalCorporation>('/medical-corporations', input);
+}
+
+export function updateMedicalCorporation(id: string, input: Record<string, unknown>) {
+  return api.patch<MedicalCorporation>(`/medical-corporations/${id}`, input);
+}
+
+export function updateCustomerBillingAssignment(customerId: string, input: { billingAccountId: string; validFrom?: string; validTo?: string | null }) {
+  return api.put(`/customers/${customerId}/billing-assignment`, input);
 }
 
 export function searchProducts(search: string, limit = 20, signal?: AbortSignal) {

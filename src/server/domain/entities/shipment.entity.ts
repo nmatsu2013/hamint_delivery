@@ -117,6 +117,7 @@ export interface CreateDirectShipmentInput {
 export interface UpdateShipmentInput {
   carrier?: string | null;
   blAwbNo?: string | null;
+  trackingNo?: string | null;
   carrierBookedDate?: string | null;
   etd?: string | null;
   shippedDate?: string | null;
@@ -126,6 +127,5 @@ export interface UpdateShipmentInput {
 
 /** リポジトリの部分更新用（サービス内部で status / trackingNo も更新する）。 */
 export interface UpdateShipmentRecord extends UpdateShipmentInput {
-  trackingNo?: string | null;
   status?: string;
 }

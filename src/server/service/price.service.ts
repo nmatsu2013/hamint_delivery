@@ -4,7 +4,7 @@ import type { IUnitOfWork } from '../domain/repositories/unit-of-work.interface.
 import { isValidDateString } from '../config/date.js';
 
 /**
- * UC-01: 顧客別単価 → 製品の新価格の順で単価を解決する。
+ * UC-01: 製品マスタの新価格から単価を解決する。
  */
 export class PriceService {
   constructor(private readonly uow: IUnitOfWork) {}
@@ -42,23 +42,9 @@ export class PriceService {
         source: 'adjustment',
       };
     }
-    const customerPrice = await repos.prices.resolveCustomerUnitPrice(
-      customerId,
-      productId,
-      targetDate,
-    );
-    if (customerPrice !== null) {
-      return {unitPrice:customerPrice,listUnitPrice:null,discountRate:null,source:'customer_price'};
-    }
     const productNewPrice = product?.newPrice;
     if (productNewPrice === null || productNewPrice === undefined) {
       throw new BusinessRuleViolationError('製品の新価格が設定されていません');
-    }
-    const discountRate=typeof repos.prices.resolveCustomerDiscountRate === 'function'
-      ? await repos.prices.resolveCustomerDiscountRate(customerId,targetDate) : null;
-    if(discountRate!==null){
-      const rateHundredths=Math.round(discountRate*100);
-      return {unitPrice:Math.floor(productNewPrice*(10000-rateHundredths)/10000),listUnitPrice:productNewPrice,discountRate,source:'discount_rate'};
     }
     return {unitPrice:productNewPrice,listUnitPrice:productNewPrice,discountRate:null,source:'product_new_price'};
   }

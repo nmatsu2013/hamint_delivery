@@ -8,6 +8,7 @@ import {
   CreateDomesticShipmentSchema,
   CreateInternationalShipmentSchema,
   MarkDeliveredSchema,
+  CorrectDeliveredDateSchema,
   UpdateShipmentSchema,
 } from './dto/request.schemas.js';
 
@@ -65,6 +66,12 @@ export function createShipmentRoutes(services: Services): Hono<AppEnv> {
     const body = await parseJson(c, MarkDeliveredSchema);
     const result = await services.shipments.markDelivered(id, body.deliveredDate, c.get('actor'));
     return c.json(result);
+  });
+
+  routes.patch('/:id/delivered-date', async (c) => {
+    const id = requireUuid(c.req.param('id'), '配送');
+    const body = await parseJson(c, CorrectDeliveredDateSchema);
+    return c.json(await services.shipments.correctDeliveredDate(id, body, c.get('actor')));
   });
 
   return routes;

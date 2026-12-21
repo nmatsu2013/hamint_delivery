@@ -162,6 +162,31 @@ function EditField({
     );
   }
 
+  if (column.name === 'alias_kind') {
+    const options = [
+      { value: 'ja', label: '正式な日本語名' },
+      { value: 'kana', label: 'カナ表記' },
+      { value: 'en', label: '正式な英語名' },
+      { value: 'transfer', label: '振込名義' },
+      { value: 'variant', label: '略称、旧名称、表記ゆれなど上記以外の別名' },
+    ];
+    return (
+      <label className="master-edit-field" htmlFor={id}>
+        <span>{column.label}{column.required ? <b>必須</b> : null}</span>
+        <code>{column.name}</code>
+        <select
+          id={id}
+          value={value === null || value === undefined ? '' : String(value)}
+          required={column.required}
+          disabled={disabled}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+        </select>
+      </label>
+    );
+  }
+
   const common = {
     id,
     value: value === null || value === undefined ? '' : String(value),

@@ -25,6 +25,10 @@ export function getAiOrderSession(sessionId: string, signal?: AbortSignal) {
   return api.get<AiOrderSessionSnapshot>(`/ai/order/sessions/${sessionId}`, { signal });
 }
 
+export function createAiOrderSession() {
+  return api.post<AiOrderSessionSnapshot>('/ai/order/sessions', {});
+}
+
 export function completeAiOrder(body: AiOrderCompleteRequest) {
   return api.post<AiOrderSessionSnapshot>('/ai/order/complete', body);
 }
@@ -33,14 +37,33 @@ export function cancelAiOrder(body: AiOrderCancelRequest) {
   return api.post<AiOrderSessionSnapshot>('/ai/order/cancel', body);
 }
 
-export function inspectAiBusinessSchema(table?: string, signal?: AbortSignal) {
-  const suffix = table ? `?table=${encodeURIComponent(table)}` : '';
-  return api.get<{ tables: Array<{ name: string; columns: Array<{ name: string; type: string; nullable: boolean }> }> }>(`/ai/business/schema${suffix}`, { signal });
+export interface OrderDocumentAttachment {
+  id: string;
+  sessionId: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  status: 'processing' | 'extracted' | 'failed';
+  sha256: string;
+  extraction: {
+    text: string;
+    tables: Array<{ rows: string[][] }>;
+    warnings: string[];
+  } | null;
+  error: string | null;
+  createdAt: string;
 }
 
-export function queryAiBusinessDatabase(
-  body: { sql: string; params?: Array<string | number | boolean | null> },
-  signal?: AbortSignal,
-) {
-  return api.post<{ columns: string[]; rows: Array<Record<string, unknown>>; rowCount: number; truncated: boolean }>('/ai/business/query', body, { signal });
+export function uploadAiOrderAttachment(sessionId: string, file: File) {
+  const formData = new FormData();
+  formData.append('file', file);
+  return api.postForm<OrderDocumentAttachment>(`/ai/order/sessions/${sessionId}/attachments`, formData);
+}
+
+export function deleteAiOrderAttachment(sessionId: string, attachmentId: string) {
+  return api.delete<void>(`/ai/order/sessions/${sessionId}/attachments/${attachmentId}`);
+}
+
+export function listAiOrderAttachments(sessionId: string) {
+  return api.get<{ items: OrderDocumentAttachment[] }>(`/ai/order/sessions/${sessionId}/attachments`);
 }

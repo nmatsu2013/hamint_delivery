@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuthStore } from '../store/authStore';
 import type {
+  BillingAccount,
   Customer,
   CustomerAddress,
   CustomerAliasKind,
@@ -23,25 +24,40 @@ import {
   deleteCustomerAddress,
   deleteCustomerInformationHistory,
   deleteDoctorInformationHistory,
+  getBillingAccounts,
+  getCustomerHierarchy,
   getCustomerInformationHistories,
   getCustomerProfile,
   getCustomers,
   getDoctor,
   getDoctorInformationHistories,
+  getMedicalCorporations,
   updateCustomer,
   updateCustomerAddress,
+  updateCustomerBillingAssignment,
   updateCustomerInformationHistory,
   updateDoctor,
   updateDoctorInformationHistory,
 } from '../features/master/api/masterApi';
 import { SuccessAlert } from '../components/elements/StateViews';
+import { useOptions } from '../features/options/api/optionsApi';
 import { todayInputValue } from '../lib/format';
+
+const CUSTOMER_ALIAS_KIND_FALLBACKS: Record<CustomerAliasKind, string> = {
+  ja: '正式な日本語名',
+  kana: 'カナ表記',
+  en: '正式な英語名',
+  transfer: '振込名義',
+  variant: '略称、旧名称、表記ゆれなど上記以外の別名',
+};
+
+const CUSTOMER_NAME_PAGE_SIZE = 24;
 
 const emptyDoctor = {
   displayName: '', displayNameKana: '', department: '', email: '', tel: '',
   birthDate: null as string | null, gender: null as Doctor['gender'], address: '',
   profile: '', affiliations: '', qualifications: '', specialty: '', treatmentStyle: '',
-  message: '', employeeIdentifier: '', employeeNumber: '', status: '稼働中',
+  message: '', employeeIdentifier: '', employeeNumber: '', medicalLicenseNo: '', status: '稼働中',
 };
 
 const emptyAddress = {
@@ -61,6 +77,14 @@ async function imagePayload(file: File, title: string) {
 }
 function Loading() { return <div className="profile-state">読み込み中…</div>; }
 function ErrorView({ message }: { message: string }) { return <div className="profile-state profile-error">{message}</div>; }
+
+function normalizeCustomerSearch(value: string): string {
+  return value
+    .normalize('NFKC')
+    .toLocaleLowerCase('ja')
+    .replace(/[ぁ-ゖ]/g, (character) => String.fromCharCode(character.charCodeAt(0) + 0x60))
+    .replace(/[\s\-‐‑‒–—―ー・･()（）［］\[\]]/g, '');
+}
 
 function ImageGallery({ images, empty }: { images: ProfileImage[]; empty: string }) {
   return images.length ? (
@@ -108,55 +132,208 @@ function ImageUploader({ doctorId, onDone }: { doctorId: string; onDone: () => P
 
 export function CustomersPage() {
   const [items, setItems] = useState<Customer[]>([]);
+  const [billingAccounts, setBillingAccounts] = useState<BillingAccount[]>([]);
+  const [addresses, setAddresses] = useState<Record<string, CustomerAddress[]>>({});
   const [query, setQuery] = useState('');
+  const [customerNamePage, setCustomerNamePage] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
-    getCustomers().then((result) => setItems(result.items)).catch((caught) => setError(caught.message)).finally(() => setLoading(false));
+    getCustomerHierarchy()
+      .then((result) => {
+        setItems(result.customers);
+        setBillingAccounts(result.billingAccounts);
+        setAddresses(result.addresses.reduce<Record<string, CustomerAddress[]>>((groups, address) => {
+          groups[address.customerId] = [...(groups[address.customerId] ?? []), address];
+          return groups;
+        }, {}));
+      })
+      .catch((caught) => setError(caught instanceof Error ? caught.message : '顧客情報を読み込めませんでした'))
+      .finally(() => setLoading(false));
   }, []);
-  const filtered = useMemo(
-    () => items.filter((customer) =>
-      `${customer.clinicName}${customer.clinicNameKana ?? ''}${customer.customerCode}`.toLowerCase().includes(query.toLowerCase())),
-    [items, query],
+  const customerNameCandidates = useMemo(() => {
+    const keyword = normalizeCustomerSearch(query.trim());
+    return [...items]
+      .filter((customer) => !keyword || [customer.clinicName, customer.clinicNameKana, customer.customerCode]
+        .some((value) => normalizeCustomerSearch(String(value ?? '')).startsWith(keyword)))
+      .sort((left, right) => left.clinicName.localeCompare(right.clinicName, 'ja'));
+  }, [items, query]);
+  const customerNamePageCount = Math.max(1, Math.ceil(customerNameCandidates.length / CUSTOMER_NAME_PAGE_SIZE));
+  const visibleCustomerNameCandidates = customerNameCandidates.slice(
+    customerNamePage * CUSTOMER_NAME_PAGE_SIZE,
+    (customerNamePage + 1) * CUSTOMER_NAME_PAGE_SIZE,
   );
+  useEffect(() => {
+    setCustomerNamePage(0);
+  }, [query]);
+  useEffect(() => {
+    if (customerNamePage >= customerNamePageCount) setCustomerNamePage(customerNamePageCount - 1);
+  }, [customerNamePage, customerNamePageCount]);
+  const hierarchy = useMemo(() => {
+    const keyword = normalizeCustomerSearch(query.trim());
+    const matches = (values: Array<string | null | undefined>) => !keyword || values
+      .some((value) => normalizeCustomerSearch(String(value ?? '')).startsWith(keyword));
+    const customerMatches = (customer: Customer) => matches([
+      customer.customerCode,
+      customer.clinicName,
+      customer.clinicNameKana,
+      customer.medicalCorporationName,
+      ...((addresses[customer.id] ?? []).flatMap((address) => [address.shipToName, address.address, address.recipient])),
+    ]);
+    const groups = billingAccounts.map((account) => {
+      const accountMatches = matches([account.billingCode, account.billingName, account.billingNameKana]);
+      const customers = items.filter((customer) => customer.billingAccountId === account.id);
+      return {
+        account,
+        customers: accountMatches ? customers : customers.filter(customerMatches),
+        visible: accountMatches || customers.some(customerMatches),
+      };
+    }).filter((group) => group.visible);
+    const unassigned = items
+      .filter((customer) => !customer.billingAccountId || !billingAccounts.some((account) => account.id === customer.billingAccountId))
+      .filter(customerMatches);
+    return { groups, unassigned };
+  }, [addresses, billingAccounts, items, query]);
+
+  const renderHierarchyTableBody = (
+    account: BillingAccount | null,
+    customers: Customer[],
+    key: string,
+  ) => {
+    const accountRowCount = Math.max(1, customers.reduce(
+      (total, customer) => total + Math.max(1, (addresses[customer.id] ?? []).length),
+      0,
+    ));
+    if (customers.length === 0) {
+      return (
+        <tbody className="customer-hierarchy-table-group" key={key}>
+          <tr>
+            <td className="customer-hierarchy-billing-cell">
+              <span className="customer-hierarchy-table-badge is-billing">請求先</span>
+              <strong>{account?.billingName ?? '請求先未設定'}</strong>
+              {account ? <span>{account.billingCode}　｜　{account.billingCycle === 'monthly' ? `月締め（${account.closingDay ?? '—'}日）` : '都度請求'}</span> : null}
+              {account ? <Link className="btn btn-secondary btn-sm" to={`/billing-accounts/${account.id}`}>請求先設定</Link> : null}
+            </td>
+            <td colSpan={3} className="customer-hierarchy-table-empty">紐づく顧客がありません</td>
+          </tr>
+        </tbody>
+      );
+    }
+    return (
+      <tbody className="customer-hierarchy-table-group" key={key}>
+        {customers.flatMap((customer, customerIndex) => {
+          const customerAddresses = addresses[customer.id] ?? [];
+          const rows = customerAddresses.length ? customerAddresses : [null];
+          return rows.map((address, addressIndex) => (
+            <tr key={`${customer.id}-${address?.id ?? 'empty'}`}>
+              {customerIndex === 0 && addressIndex === 0 ? (
+                <td className="customer-hierarchy-billing-cell" rowSpan={accountRowCount}>
+                  <span className="customer-hierarchy-table-badge is-billing">請求先</span>
+                  <strong>{account?.billingName ?? '請求先未設定'}</strong>
+                  {account ? <span>{account.billingCode}　｜　{account.billingCycle === 'monthly' ? `月締め（${account.closingDay ?? '—'}日）` : '都度請求'}</span> : null}
+                  {account ? <Link className="btn btn-secondary btn-sm" to={`/billing-accounts/${account.id}`}>請求先設定</Link> : null}
+                </td>
+              ) : null}
+              {addressIndex === 0 ? (
+                <td className="customer-hierarchy-customer-cell" rowSpan={rows.length}>
+                  <span className="customer-hierarchy-table-badge is-customer">顧客</span>
+                  <strong>{customer.clinicName}</strong>
+                  <span>{customer.customerCode}</span>
+                  <Link className="btn btn-secondary btn-sm" to={`/customers/${customer.id}`}>顧客詳細・医師</Link>
+                </td>
+              ) : null}
+              <td className="customer-hierarchy-shipping-cell">
+                {address ? (
+                  <><strong>{address.shipToName}</strong>{address.isDefault ? <span className="default-badge">既定</span> : null}</>
+                ) : <span className="customer-hierarchy-table-muted">配送先未登録</span>}
+              </td>
+              <td className="customer-hierarchy-address-cell">
+                {address ? <><span>〒{address.postalCode} {address.address}</span>{address.recipient ? <small>受取人：{address.recipient}</small> : null}</> : '—'}
+              </td>
+            </tr>
+          ));
+        })}
+      </tbody>
+    );
+  };
   return (
     <main className="page medical-page">
-      <div className="medical-hero">
+      <div className="medical-hero customer-list-hero">
         <div>
-          <p className="eyebrow">CUSTOMERS &amp; DOCTORS</p>
-          <h1 className="page-title">顧客・医師一覧</h1>
-          <p className="page-description">クリニックと所属医師を一覧で確認します。</p>
+          <p className="eyebrow">CUSTOMER HIERARCHY</p>
+          <h1 className="page-title">顧客</h1>
+          <p className="page-description">請求先を起点に、顧客と配送先の関係を確認します。医師は顧客詳細で管理します。</p>
         </div>
-        <div className="inline" style={{ gap: 8, alignItems: 'flex-end' }}>
-          <label className="list-filter-field">
-            <span>検索</span>
-            <input className="profile-search" placeholder="クリニック名・顧客コードで検索" value={query} onChange={(event) => setQuery(event.target.value)} />
-          </label>
+        <div className="customer-list-toolbar">
+          <div className="customer-list-tools">
+            <label className="list-filter-field">
+              <span>検索</span>
+              <input className="profile-search" placeholder="請求先・顧客・配送先を検索" value={query} onChange={(event) => setQuery(event.target.value)} />
+            </label>
+            <Link className="btn btn-secondary" to="/billing-accounts">請求先を管理</Link>
+          </div>
           <Link className="btn btn-primary" to="/customers/new">＋ 顧客を登録</Link>
         </div>
       </div>
       {loading ? <Loading /> : error ? <ErrorView message={error} /> : (
-        <section className="card">
-          <div className="table-wrap">
-            <table className="data-table medical-list-table">
-              <thead>
-                <tr><th>顧客コード</th><th>クリニック名</th><th>クリニック名（カナ）</th><th>所在地</th><th>電話番号</th><th>メール</th><th /></tr>
-              </thead>
-              <tbody>
-                {filtered.map((customer) => (
-                  <tr key={customer.id}>
-                    <td className="mono">{customer.customerCode}</td>
-                    <td><strong>{customer.clinicName}</strong></td>
-                    <td>{customer.clinicNameKana ?? '—'}</td>
-                    <td>〒{customer.postalCode} {customer.address}</td>
-                    <td>{customer.tel ?? '—'}</td>
-                    <td>{customer.email ?? '—'}</td>
-                    <td><Link className="btn btn-secondary btn-sm" to={`/customers/${customer.id}`}>明細</Link></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <section className="customer-hierarchy">
+          <div className="customer-name-finder">
+            <div className="customer-name-finder-heading">
+              <div>
+                <strong>顧客名から探す</strong>
+                {query ? <button type="button" className="customer-name-clear" onClick={() => setQuery('')}>クリア</button> : null}
+                <span>{query.trim() ? `${customerNameCandidates.length}件一致` : `全${items.length}件から検索`}</span>
+              </div>
+            </div>
+            {customerNameCandidates.length > 0 ? (
+              <div className="customer-name-pager" aria-label="顧客名候補のページ切り替え">
+                <button
+                  type="button"
+                  disabled={customerNamePage === 0}
+                  onClick={() => setCustomerNamePage((page) => Math.max(0, page - 1))}
+                >
+                  前へ
+                </button>
+                <span>{customerNamePage + 1} / {customerNamePageCount}</span>
+                <button
+                  type="button"
+                  disabled={customerNamePage + 1 >= customerNamePageCount}
+                  onClick={() => setCustomerNamePage((page) => Math.min(customerNamePageCount - 1, page + 1))}
+                >
+                  次へ
+                </button>
+              </div>
+            ) : null}
+            <div className="customer-name-candidates" aria-label="顧客名の候補">
+              {visibleCustomerNameCandidates.map((customer) => (
+                <button
+                  type="button"
+                  key={customer.id}
+                  title={`${customer.customerCode} ${customer.clinicName}`}
+                  onClick={() => setQuery(customer.clinicName)}
+                >
+                  <span>{customer.clinicName}</span>
+                  <small>{customer.customerCode}</small>
+                </button>
+              ))}
+              {customerNameCandidates.length === 0 ? <p>一致する顧客名がありません</p> : null}
+            </div>
+            {customerNameCandidates.length > CUSTOMER_NAME_PAGE_SIZE ? <p className="customer-name-finder-hint">上の検索欄に顧客名の一部を入力すると候補をさらに絞れます。</p> : null}
           </div>
+          {(hierarchy.groups.length || hierarchy.unassigned.length) ? (
+            <section className="customer-hierarchy-table-section">
+              <h2>請求先・顧客・配送先</h2>
+              <div className="customer-hierarchy-table-wrap">
+                <table className="customer-hierarchy-table">
+                  <colgroup><col className="billing-column" /><col className="customer-column" /><col className="shipping-column" /><col className="address-column" /></colgroup>
+                  <thead><tr><th>請求先</th><th>顧客</th><th>配送先</th><th>住所</th></tr></thead>
+                  {hierarchy.groups.map(({ account, customers }) => renderHierarchyTableBody(account, customers, account.id))}
+                  {hierarchy.unassigned.length ? renderHierarchyTableBody(null, hierarchy.unassigned, 'unassigned') : null}
+                </table>
+              </div>
+            </section>
+          ) : null}
+          {!hierarchy.groups.length && !hierarchy.unassigned.length ? <div className="profile-state">条件に一致する顧客がありません</div> : null}
         </section>
       )}
     </main>
@@ -170,11 +347,18 @@ export function CustomerCreatePage() {
     tel: '', fax: '', email: '', billingCycle: 'per_order' as 'per_order' | 'monthly',
     closingDay: '', paymentTerms: '', licenseInfo: '', note: '',
     effectiveFrom: todayInputValue(), effectiveTo: '',
+    medicalCorporationId: '', billingAccountId: '',
   });
   const [address, setAddress] = useState({ ...emptyAddress, isDefault: true });
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
+  const [billingOptions, setBillingOptions] = useState<Array<{ id: string; label: string }>>([]);
+  const [corporationOptions, setCorporationOptions] = useState<Array<{ id: string; label: string }>>([]);
+  useEffect(() => {
+    void getBillingAccounts().then((result) => setBillingOptions(result.items.map((item) => ({ id: item.id, label: `${item.billingCode}：${item.billingName}` })))).catch(() => undefined);
+    void getMedicalCorporations().then((result) => setCorporationOptions(result.items.map((item) => ({ id: item.id, label: `${item.corporationCode}：${item.corporationName}` })))).catch(() => undefined);
+  }, []);
 
   const patch = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
   const patchAddress = (key: keyof typeof address, value: string | boolean) =>
@@ -199,6 +383,8 @@ export function CustomerCreatePage() {
     if (!form.effectiveFrom) errors.effectiveFrom = '適用開始日を入力してください';
     if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) errors.email = 'メール形式が不正です';
     if (form.billingCycle === 'monthly' && !form.closingDay) errors.closingDay = '月締めの場合は締め日が必要です';
+    if (!form.medicalCorporationId) errors.medicalCorporationId = '医療法人を選択してください';
+    if (!form.billingAccountId) errors.billingAccountId = '請求先を選択してください';
     if (!address.shipToName.trim()) errors.shipToName = '配送先名を入力してください';
     if (!address.postalCode.trim()) errors.addressPostalCode = '郵便番号を入力してください';
     if (!address.address.trim()) errors.addressAddress = '住所を入力してください';
@@ -227,6 +413,9 @@ export function CustomerCreatePage() {
         note: form.note.trim() || null,
         effectiveFrom: form.effectiveFrom,
         effectiveTo: form.effectiveTo || null,
+        medicalCorporationId: form.medicalCorporationId || null,
+        billingAccountId: form.billingAccountId || null,
+        billingAccountValidFrom: form.effectiveFrom,
         defaultAddress: {
           shipToName: address.shipToName.trim(),
           postalCode: address.postalCode.trim(),
@@ -294,6 +483,22 @@ export function CustomerCreatePage() {
               <label>メール</label>
               <input type="email" value={form.email} onChange={(event) => patch('email', event.target.value)} />
               {errorText('email')}
+            </div>
+            <div className="field">
+              <label className="required">医療法人</label>
+              <select value={form.medicalCorporationId} onChange={(event) => patch('medicalCorporationId', event.target.value)}>
+                <option value="">選択してください</option>
+                {corporationOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              </select>
+              {errorText('medicalCorporationId')}
+            </div>
+            <div className="field">
+              <label className="required">請求先</label>
+              <select value={form.billingAccountId} onChange={(event) => patch('billingAccountId', event.target.value)}>
+                <option value="">選択してください</option>
+                {billingOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              </select>
+              {errorText('billingAccountId')}
             </div>
             <div className="field">
               <label className="required">請求サイクル</label>
@@ -666,7 +871,10 @@ export function CustomerProfilePage() {
     tel: '', fax: '', email: '', billingCycle: 'per_order' as 'per_order' | 'monthly',
     closingDay: '', paymentTerms: '', licenseInfo: '', note: '',
     effectiveFrom: todayInputValue(), effectiveTo: '',
+    medicalCorporationId: '', billingAccountId: '',
   });
+  const [billingOptions, setBillingOptions] = useState<Array<{ id: string; label: string }>>([]);
+  const [corporationOptions, setCorporationOptions] = useState<Array<{ id: string; label: string }>>([]);
   const [customerErrors, setCustomerErrors] = useState<Record<string, string>>({});
   const [addressModal, setAddressModal] = useState<{ mode: 'add' | 'edit'; address: CustomerAddress | null } | null>(null);
   const [addressForm, setAddressForm] = useState({ ...emptyAddress });
@@ -681,10 +889,28 @@ export function CustomerProfilePage() {
   const [aliasKind, setAliasKind] = useState<CustomerAliasKind>('variant');
   const actor = useAuthStore((state) => state.actor);
   const canEdit = actor?.role !== 'sales';
+  const aliasKindOptionsQuery = useOptions('customer_alias_kind');
+  const aliasKindOptions = useMemo(() => {
+    const configured = new Map(
+      (aliasKindOptionsQuery.data ?? [])
+        .filter((option) => option.code)
+        .map((option) => [option.code as CustomerAliasKind, option.value]),
+    );
+    return (Object.keys(CUSTOMER_ALIAS_KIND_FALLBACKS) as CustomerAliasKind[]).map((code) => ({
+      code,
+      label: configured.get(code) ?? CUSTOMER_ALIAS_KIND_FALLBACKS[code],
+    }));
+  }, [aliasKindOptionsQuery.data]);
+  const aliasKindUsage = useMemo(
+    () => Object.fromEntries(aliasKindOptions.map((option) => [option.code, option.label])) as Record<CustomerAliasKind, string>,
+    [aliasKindOptions],
+  );
 
   const reload = () => customerId ? getCustomerProfile(customerId).then(setData) : Promise.resolve();
   useEffect(() => {
     reload().catch((caught) => setError(caught.message)).finally(() => setLoading(false));
+    void getBillingAccounts().then((result) => setBillingOptions(result.items.map((item) => ({ id: item.id, label: `${item.billingCode}：${item.billingName}` })))).catch(() => undefined);
+    void getMedicalCorporations().then((result) => setCorporationOptions(result.items.map((item) => ({ id: item.id, label: `${item.corporationCode}：${item.corporationName}` })))).catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerId]);
 
@@ -707,6 +933,8 @@ export function CustomerProfilePage() {
       note: data.customer.note ?? '',
       effectiveFrom: todayInputValue(),
       effectiveTo: '',
+      medicalCorporationId: data.customer.medicalCorporationId ?? '',
+      billingAccountId: data.customer.billingAccountId ?? '',
     });
     setCustomerErrors({});
     setEditingCustomer(true);
@@ -778,7 +1006,14 @@ export function CustomerProfilePage() {
         note: customerForm.note.trim() || null,
         effectiveFrom: historyChanged ? customerForm.effectiveFrom : undefined,
         effectiveTo: historyChanged ? (customerForm.effectiveTo || null) : undefined,
+        medicalCorporationId: customerForm.medicalCorporationId || null,
       });
+      if (data && customerForm.billingAccountId && customerForm.billingAccountId !== data.customer.billingAccountId) {
+        await updateCustomerBillingAssignment(customerId, {
+          billingAccountId: customerForm.billingAccountId,
+          validFrom: todayInputValue(),
+        });
+      }
       setEditingCustomer(false);
       await reload();
       setSuccess('顧客情報を更新しました');
@@ -866,6 +1101,7 @@ export function CustomerProfilePage() {
         qualifications: doctor.qualifications ?? '', specialty: doctor.specialty ?? '',
         treatmentStyle: doctor.treatmentStyle ?? '', message: doctor.message ?? '',
         employeeIdentifier: doctor.employeeIdentifier ?? '', employeeNumber: doctor.employeeNumber ?? '',
+        medicalLicenseNo: doctor.medicalLicenseNo ?? '',
         status: doctor.status,
       });
     } else {
@@ -933,7 +1169,7 @@ export function CustomerProfilePage() {
   if (!data) return null;
   const { customer, doctors, addresses, aliases } = data;
   const info = data.currentInformation ?? customer;
-  const doctor = doctors[0] ?? null;
+  const doctor = data.representativeDoctor ?? null;
 
   return (
     <main className="page medical-page compact-medical">
@@ -976,6 +1212,8 @@ export function CustomerProfilePage() {
                   <div className="field"><label>電話番号</label><input value={customerForm.tel} onChange={(event) => setCustomerForm({ ...customerForm, tel: event.target.value })} /></div>
                   <div className="field"><label>FAX</label><input value={customerForm.fax} onChange={(event) => setCustomerForm({ ...customerForm, fax: event.target.value })} /></div>
                   <div className="field"><label>メール</label><input value={customerForm.email} onChange={(event) => setCustomerForm({ ...customerForm, email: event.target.value })} /></div>
+                  <div className="field"><label>医療法人</label><select value={customerForm.medicalCorporationId} onChange={(event) => setCustomerForm({ ...customerForm, medicalCorporationId: event.target.value })}><option value="">選択してください</option>{corporationOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select></div>
+                  <div className="field"><label>請求先</label><select value={customerForm.billingAccountId} onChange={(event) => setCustomerForm({ ...customerForm, billingAccountId: event.target.value })}><option value="">選択してください</option>{billingOptions.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}</select></div>
                   <div className="field"><label>請求サイクル</label><select value={customerForm.billingCycle} onChange={(event) => setCustomerForm({ ...customerForm, billingCycle: event.target.value as 'per_order' | 'monthly' })}><option value="per_order">都度請求</option><option value="monthly">月締め</option></select></div>
                   <div className="field"><label>締め日</label><input type="number" min={1} max={31} value={customerForm.closingDay} onChange={(event) => setCustomerForm({ ...customerForm, closingDay: event.target.value })} /></div>
                   <div className="field"><label>支払条件</label><input value={customerForm.paymentTerms} onChange={(event) => setCustomerForm({ ...customerForm, paymentTerms: event.target.value })} /></div>
@@ -991,6 +1229,7 @@ export function CustomerProfilePage() {
               <div className="table-wrap">
                 <table className="detail-edit-table"><tbody>
                   <tr><th>顧客コード</th><td>{customer.customerCode}</td><th>クリニック名</th><td>{info.clinicName}</td></tr>
+                  <tr><th>医療法人</th><td>{data.medicalCorporation?.corporationName ?? customer.medicalCorporationName ?? '—'}</td><th>請求先</th><td>{data.billingAccount?.billingName ?? customer.billingAccountName ?? '—'}</td></tr>
                   <tr><th>カナ</th><td>{customer.clinicNameKana ?? '—'}</td><th>メール</th><td>{customer.email ?? '—'}</td></tr>
                   <tr><th>所在地</th><td>〒{info.postalCode} {info.address}</td><th>電話番号</th><td>{info.tel ?? '—'}</td></tr>
                   <tr><th>FAX</th><td>{customer.fax ?? '—'}</td><th>請求サイクル</th><td>{customer.billingCycle === 'monthly' ? `月締め（${customer.closingDay ?? '—'}日）` : '都度請求'}</td></tr>
@@ -1003,10 +1242,13 @@ export function CustomerProfilePage() {
 
           <section className="card compact-detail-card">
             <div className="card-header">
-              <div><h2 className="card-title">担当医師</h2></div>
+              <div><h2 className="card-title">代表医師</h2></div>
               {canEdit ? (
                 doctor ? (
                   <div className="inline" style={{ gap: 8 }}>
+                    {customer.representativeDoctorId !== doctor.id ? (
+                      <button type="button" className="btn btn-secondary btn-sm" onClick={async () => { try { await updateCustomer(customer.id, { representativeDoctorId: doctor.id }); await reload(); setSuccess('代表医師を変更しました'); } catch (caught) { setError(caught instanceof Error ? caught.message : '代表医師を変更できません'); } }}>代表医師に設定</button>
+                    ) : null}
                     <button type="button" className="btn btn-secondary btn-sm" onClick={() => openDoctorHistory(doctor)}>入力履歴</button>
                     <button type="button" className="btn btn-primary btn-sm" onClick={() => openDoctorModal(doctor)}>編集</button>
                   </div>
@@ -1021,11 +1263,15 @@ export function CustomerProfilePage() {
                   <tr><th>医師名</th><td>{doctor.displayName}</td><th>診療科</th><td>{doctor.department ?? '—'}</td></tr>
                   <tr><th>フリガナ</th><td>{doctor.displayNameKana ?? '—'}</td><th>メール</th><td>{doctor.email ?? '—'}</td></tr>
                   <tr><th>電話番号</th><td>{doctor.tel ?? '—'}</td><th>資格</th><td>{doctor.qualifications ?? '—'}</td></tr>
+                  <tr><th>医師免許番号</th><td>{doctor.medicalLicenseNo || '未登録'}</td><th>自宅住所</th><td>{doctor.address || '未登録'}</td></tr>
                   <tr>
                     <th>状態</th><td>{doctor.status}</td>
                     <th>免許証</th><td>{doctor.images.some((image) => image.imageType === 'credential') ? '添付済' : '未添付'}</td>
                   </tr>
                 </tbody></table>
+                {(doctor.medicalLicenseNo ? [] : ['医師免許番号']).concat(doctor.address ? [] : ['自宅住所']).concat(doctor.images.some((image) => image.imageType === 'credential') ? [] : ['医師免許証画像']).length > 0 ? (
+                  <p className="field-error">不足しています：{[(doctor.medicalLicenseNo ? '' : '医師免許番号'), (doctor.address ? '' : '自宅住所'), (doctor.images.some((image) => image.imageType === 'credential') ? '' : '医師免許証画像')].filter(Boolean).join('、')}</p>
+                ) : null}
                 <div className="inline" style={{ justifyContent: 'flex-end', marginTop: 12 }}>
                   <Link className="btn btn-secondary btn-sm" to={`/customers/${customer.id}/doctors/${doctor.id}`}>医師明細</Link>
                 </div>
@@ -1158,7 +1404,7 @@ export function CustomerProfilePage() {
             <div className="alias-list">
               {aliases.filter((item) => item.isActive).map((item) => (
                 <span key={item.id}>
-                  <small>{{ ja: '正式名', en: '英語名', kana: 'カナ', variant: '別名', transfer: '振込名義' }[item.aliasKind]}</small>
+                  <small>{aliasKindUsage[item.aliasKind]}</small>
                   {item.alias}
                 </span>
               ))}
@@ -1166,7 +1412,7 @@ export function CustomerProfilePage() {
             {canEdit ? (
               <form className="alias-form" onSubmit={submitAlias}>
                 <select aria-label="名称の種類" value={aliasKind} onChange={(event) => setAliasKind(event.target.value as CustomerAliasKind)}>
-                  <option value="ja">正式名</option><option value="kana">カナ</option><option value="en">英語名</option><option value="variant">別名</option><option value="transfer">振込名義</option>
+                  {aliasKindOptions.map((option) => <option key={option.code} value={option.code}>{option.label}</option>)}
                 </select>
                 <input aria-label="追加する顧客名称" value={alias} onChange={(event) => setAlias(event.target.value)} placeholder="追加する顧客名称" required />
                 <button className="profile-button" disabled={aliasSaving}>{aliasSaving ? '追加中…' : '名称を追加'}</button>
@@ -1220,6 +1466,7 @@ export function CustomerProfilePage() {
               <label><span>メール</span><input value={doctorForm.email} onChange={(event) => setDoctorForm({ ...doctorForm, email: event.target.value })} /></label>
               <label><span>電話番号</span><input value={doctorForm.tel} onChange={(event) => setDoctorForm({ ...doctorForm, tel: event.target.value })} /></label>
               <label><span>資格</span><input value={doctorForm.qualifications} onChange={(event) => setDoctorForm({ ...doctorForm, qualifications: event.target.value })} /></label>
+              <label><span>医師免許番号</span><input value={doctorForm.medicalLicenseNo} onChange={(event) => setDoctorForm({ ...doctorForm, medicalLicenseNo: event.target.value })} /></label>
               <label><span>生年月日</span><input type="date" value={doctorForm.birthDate ?? ''} onChange={(event) => setDoctorForm({ ...doctorForm, birthDate: event.target.value || null })} /></label>
               <label><span>性別</span><select value={doctorForm.gender ?? ''} onChange={(event) => setDoctorForm({ ...doctorForm, gender: (event.target.value || null) as Doctor['gender'] })}><option value="">未選択</option><option value="male">男性</option><option value="female">女性</option><option value="other">その他</option><option value="undisclosed">非公開</option></select></label>
               <label className="wide"><span>医師住所</span><input value={doctorForm.address} onChange={(event) => setDoctorForm({ ...doctorForm, address: event.target.value })} /></label>

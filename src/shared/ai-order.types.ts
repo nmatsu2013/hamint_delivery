@@ -30,7 +30,8 @@ export type AiOrderDraft = {
   customerName: string;
   shipToId: string;
   shipToName: string;
-  requestedDate?: string;
+  /** 顧客希望（「年内希望」等の自由記述）。日付ではなく経過メモへ保存する。 */
+  customerRequestNote?: string;
   note?: string;
   salesRep?: string | null;
   orderChannel: string;
@@ -68,17 +69,21 @@ export type AiPurchaseOrderDocumentDraft = {
 export type AiOrderChoice = { value: string; label: string };
 
 export type ToolArgsMap = {
-  inspectBusinessSchema: { table?: string };
-  queryBusinessDatabase: {
-    sql: string;
-    params?: Array<string | number | boolean | null>;
+  /**
+   * AIは担当者が入力した検索語だけを構造化する。
+   * 顧客・配送先・商品・単価の照合はブラウザ内で完結し、結果をAIへ返さない。
+   */
+  prepareOrderDraft: {
+    customerKeyword: string;
+    shipToKeyword?: string;
+    orderChannel: string;
+    customerRequestNote?: string;
+    lines: Array<{ productKeyword: string; quantity: number }>;
   };
-  searchCustomers: { keyword: string; limit?: number };
-  getCustomerAddresses: { customerId: string };
-  searchProducts: { keyword: string; limit?: number };
-  getPrice: { customerId: string; productId: string };
-  fillOrderForm: AiOrderDraft;
-  fillPurchaseOrderDocumentForm: AiPurchaseOrderDocumentDraft;
+  /** 発注番号だけをAIで抽出し、発注データの取得・発注書化はブラウザ内で行う。 */
+  preparePurchaseOrderDocumentDraft: {
+    purchaseOrderNo: string;
+  };
   askUser: {
     question: string;
     choices?: AiOrderChoice[];

@@ -37,7 +37,8 @@ export interface ImportApplicationEntity {
   note: string | null;
   customsBroker: string | null;
   importPermitDate: string | null;
-  declarationNo: string | null;
+  carrier: string | null;
+  costNote: string | null;
   mhlwApplicationNo: string | null;
   carrierSubmittedDate: string | null;
   carrierBookedDate: string | null;
@@ -67,6 +68,8 @@ export interface CreateImportApplicationInput {
   assigneeId?: string;
   note?: string;
   customsBroker?: string;
+  carrier?: string | null;
+  costNote?: string | null;
   mhlwApplicationNo?: string;
   carrierSubmittedDate?: string;
   carrierBookedDate?: string;
@@ -86,7 +89,8 @@ export interface UpdateImportApplicationStatusInput {
   note?: string;
   customsBroker?: string;
   importPermitDate?: string;
-  declarationNo?: string;
+  carrier?: string | null;
+  costNote?: string | null;
   mhlwApplicationNo?: string;
   carrierSubmittedDate?: string;
   carrierBookedDate?: string;

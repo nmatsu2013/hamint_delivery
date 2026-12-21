@@ -18,6 +18,9 @@ import { PgQuotationRepository } from './pg-quotation.repository.js';
 import { PgPaymentImportRepository } from './pg-payment-import.repository.js';
 import { PgTodoTaskRepository } from './pg-todo-task.repository.js';
 import { PgPurchaseOrderDocumentRepository } from './pg-purchase-order-document.repository.js';
+import { PgBillingHierarchyRepository } from './pg-billing-hierarchy.repository.js';
+import { PgInvoiceDocumentRepository } from './pg-invoice-document.repository.js';
+import { PgExchangeRateRepository } from './pg-exchange-rate.repository.js';
 
 export function createRepositories(db: Queryable): RepositoryContext {
   return {
@@ -39,5 +42,8 @@ export function createRepositories(db: Queryable): RepositoryContext {
     paymentImports: new PgPaymentImportRepository(db),
     todoTasks: new PgTodoTaskRepository(db),
     purchaseOrderDocuments: new PgPurchaseOrderDocumentRepository(db),
+    billingHierarchy: new PgBillingHierarchyRepository(db),
+    invoiceDocuments: new PgInvoiceDocumentRepository(db),
+    exchangeRates: new PgExchangeRateRepository(db),
   };
 }

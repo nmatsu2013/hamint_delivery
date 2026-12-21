@@ -32,6 +32,8 @@ export interface SalesOrderLineEntity {
 export interface SalesOrderEntity {
   id: string;
   orderNo: string;
+  /** 受付順の全体通番（GAP-03、新規採番分） */
+  receptionNo?: number;
   orderDate: string;
   customerId: string;
   customerName?: string;
@@ -56,12 +58,16 @@ export interface SalesOrderEntity {
 export interface SalesOrderSummaryEntity {
   id: string;
   orderNo: string;
+  receptionNo?: number;
   orderDate: string;
   customerId: string;
   customerName: string;
   shipToId: string;
   shipToName: string;
   requestedDate: string | null;
+  /** 紐づく発注から集約した納期予定日・納期確定日 */
+  scheduledShipDate?: string | null;
+  confirmedShipDate?: string | null;
   status: SalesOrderStatus;
   totalAmount: number;
   currency: string;
@@ -71,6 +77,16 @@ export interface SalesOrderSummaryEntity {
   paymentStatus: PaymentStatusLabel;
   salesRep: string | null;
   statusNotes: Array<{ notedOn: string; content: string }>;
+  /** 一覧で展開操作なしに表示する受注明細。取消明細も含む。 */
+  productLines: Array<{
+    id: string;
+    productName: string;
+    productCode: string;
+    quantity: number;
+    orderUnit: string | null;
+    pieceQty: number | null;
+    lineStatus: SalesOrderLineStatus;
+  }>;
 }
 
 export interface CreateSalesOrderLineInput {
@@ -87,7 +103,8 @@ export interface CreateSalesOrderLineInput {
 export interface CreateSalesOrderInput {
   customerId: string;
   shipToId: string;
-  requestedDate?: string;
+  /** 顧客希望は日付ではなく自由記述の経過メモとして保存する（GAP-04）。 */
+  customerRequestNote?: string;
   note?: string;
   salesRep?: string | null;
   orderChannel?: string | null;
@@ -110,6 +127,19 @@ export interface UpdateSalesOrderManagementInput {
   dealType?: string | null;
   billingNote?: string | null;
   lines?: UpdateSalesOrderManagementLineInput[];
+}
+
+export interface SaveSalesOrderLineInput {
+  productId: string;
+  quantity: number;
+  orderUnit?: string | null;
+  pieceQty?: number | null;
+  productNote?: string | null;
+}
+
+export interface CancelSalesOrderLinesInput {
+  lineIds: string[];
+  reason: string;
 }
 
 export function calculateTotalAmount(

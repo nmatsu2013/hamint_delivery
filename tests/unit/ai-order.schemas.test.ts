@@ -80,45 +80,25 @@ describe('AI受注の共通Zodスキーマ', () => {
     );
   });
 
-  it('fillOrderFormのTool CallはdraftId必須', () => {
+  it('prepareOrderDraftは担当者入力由来の検索語と数量だけを受け付ける', () => {
+    const args = {
+      customerKeyword: 'さくら',
+      shipToKeyword: '本院',
+      orderChannel: 'MAIL',
+      lines: [{ productKeyword: 'P001', quantity: 50 }],
+    };
     expect(
-      toolCallSchema.safeParse({ id: 'c1', name: 'fillOrderForm', args: draft }).success,
+      toolCallSchema.safeParse({ id: 'c1', name: 'prepareOrderDraft', args }).success,
     ).toBe(true);
-    const { draftId: _draftId, ...withoutDraftId } = draft;
     expect(
-      toolCallSchema.safeParse({ id: 'c1', name: 'fillOrderForm', args: withoutDraftId }).success,
+      toolCallSchema.safeParse({ id: 'c1', name: 'prepareOrderDraft', args: { ...args, customerId: CUSTOMER_ID } }).success,
     ).toBe(false);
   });
 
-  it('fillPurchaseOrderDocumentFormは発注書の明細を検証する', () => {
-    const args = {
-      sourcePurchaseOrderNo: 'po261211-02',
-      supplierName: 'MINPLUS',
-      orderDate: '2026-12-11',
-      shippingDate: '2026-12-18',
-      currency: 'KRW',
-      lines: [
-        {
-          productCode: 'A-1-009',
-          productName: 'Fiora thread PDO Cog 360 USP1',
-          quantity: 4,
-          unitPrice: 13600,
-        },
-      ],
-    };
-    expect(
-      toolCallSchema.safeParse({
-        id: 'c2',
-        name: 'fillPurchaseOrderDocumentForm',
-        args,
-      }).success,
-    ).toBe(true);
-    expect(
-      toolCallSchema.safeParse({
-        id: 'c2',
-        name: 'fillPurchaseOrderDocumentForm',
-        args: { ...args, lines: [] },
-      }).success,
-    ).toBe(false);
+  it('発注書Toolは発注番号だけを受け付け、旧DB Toolは拒否する', () => {
+    expect(toolCallSchema.safeParse({ id: 'c2', name: 'preparePurchaseOrderDocumentDraft', args: { purchaseOrderNo: 'po261211-02' } }).success).toBe(true);
+    expect(toolCallSchema.safeParse({ id: 'c2', name: 'preparePurchaseOrderDocumentDraft', args: { purchaseOrderNo: 'po261211-02', supplierName: 'MINPLUS' } }).success).toBe(false);
+    expect(toolCallSchema.safeParse({ id: 'c2', name: 'queryBusinessDatabase', args: { sql: 'select 1' } }).success).toBe(false);
+    expect(toolCallSchema.safeParse({ id: 'c3', name: 'fillPurchaseOrderDocumentForm', args: {} }).success).toBe(false);
   });
 });

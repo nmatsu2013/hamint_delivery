@@ -281,12 +281,6 @@
   font-weight: 700;
 }
 
-.master-create-help {
-  margin: 14px 0 0;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
 .master-readonly-badge {
   padding: 2px 9px;
   border-radius: 10px;

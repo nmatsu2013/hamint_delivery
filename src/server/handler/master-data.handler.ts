@@ -12,6 +12,11 @@ import {
   CustomerHistorySchema,
   UpdateDoctorSchema,
   DoctorHistorySchema,
+  CustomerBillingAssignmentSchema,
+  CreateBillingAccountSchema,
+  UpdateBillingAccountSchema,
+  CreateMedicalCorporationSchema,
+  UpdateMedicalCorporationSchema,
 } from './dto/request.schemas.js';
 import { requireRole } from './middleware/require-role.js';
 import { z } from 'zod';
@@ -24,6 +29,7 @@ const CreateDoctorSchema = z.object({
   gender:z.enum(['male','female','other','undisclosed']).nullable().optional().default(null), address:NullableText,
   profile:NullableText, affiliations:NullableText, qualifications:NullableText, specialty:NullableText,
   treatmentStyle:NullableText, message:NullableText, employeeIdentifier:NullableText, employeeNumber:NullableText,
+  medicalLicenseNo:NullableText,
   status:z.string().trim().min(1).max(30).default('稼働中'),
   effectiveFrom:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 });
@@ -46,7 +52,47 @@ export function createMasterDataRoutes(services: Services): Hono<AppEnv> {
         : await services.masterData.listCustomers(),
     });
   });
+  routes.get('/customer-hierarchy', async (c) => {
+    return c.json(await services.masterData.getCustomerHierarchy());
+  });
   routes.get('/customers/:id/aliases',async(c)=>{const id=requireUuid(c.req.param('id'),'顧客');return c.json({items:await services.masterData.listAliases(id)});});
+
+  // ---- 請求先・医療法人（GAP-01） ----
+  routes.get('/billing-accounts', async (c) => {
+    const search = c.req.query('search');
+    return c.json({ items: await services.masterData.listBillingAccounts(search) });
+  });
+  routes.post('/billing-accounts', requireRole('admin', 'office'), async (c) => {
+    const body = await parseJson(c, CreateBillingAccountSchema);
+    return c.json(await services.masterData.createBillingAccount(body, c.get('actor')), 201);
+  });
+  routes.get('/billing-accounts/:id', async (c) => {
+    const id = requireUuid(c.req.param('id'), '請求先');
+    return c.json(await services.masterData.getBillingAccountDetail(id));
+  });
+  routes.patch('/billing-accounts/:id', requireRole('admin', 'office'), async (c) => {
+    const id = requireUuid(c.req.param('id'), '請求先');
+    const body = await parseJson(c, UpdateBillingAccountSchema);
+    return c.json(await services.masterData.updateBillingAccount(id, body, c.get('actor')));
+  });
+  routes.get('/medical-corporations', async (c) => {
+    const search = c.req.query('search');
+    return c.json({ items: await services.masterData.listMedicalCorporations(search) });
+  });
+  routes.post('/medical-corporations', requireRole('admin', 'office'), async (c) => {
+    const body = await parseJson(c, CreateMedicalCorporationSchema);
+    return c.json(await services.masterData.createMedicalCorporation(body, c.get('actor')), 201);
+  });
+  routes.patch('/medical-corporations/:id', requireRole('admin', 'office'), async (c) => {
+    const id = requireUuid(c.req.param('id'), '医療法人');
+    const body = await parseJson(c, UpdateMedicalCorporationSchema);
+    return c.json(await services.masterData.updateMedicalCorporation(id, body, c.get('actor')));
+  });
+  routes.put('/customers/:id/billing-assignment', requireRole('admin', 'office'), async (c) => {
+    const id = requireUuid(c.req.param('id'), '顧客');
+    const body = await parseJson(c, CustomerBillingAssignmentSchema);
+    return c.json(await services.masterData.updateCustomerBillingAssignment(id, body, c.get('actor')));
+  });
   routes.post('/customers',requireRole('admin','office'),async(c)=>{
     const body=await parseJson(c,CreateCustomerSchema);
     return c.json(await services.masterData.createCustomer(body,c.get('actor')),201);

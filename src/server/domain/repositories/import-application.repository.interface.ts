@@ -6,6 +6,8 @@ import type {
 
 export interface ImportApplicationListParams {
   status?: string;
+  /** 申請番号・発注番号・AWB・輸送業者・費用メモ等の検索語 */
+  search?: string;
   limit: number;
   offset: number;
 }

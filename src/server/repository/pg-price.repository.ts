@@ -4,39 +4,16 @@ import { toNumber, type Queryable } from './database.js';
 export class PgPriceRepository implements IPriceRepository {
   constructor(private readonly db: Queryable) {}
 
-  async resolveCustomerUnitPrice(
-    customerId: string,
-    productId: string,
-    targetDate: string,
-  ): Promise<number | null> {
-    const result = await this.db.query<{ unit_price: string }>(
-      `select unit_price from customer_prices
-       where customer_id = $1 and product_id = $2
-         and valid_from <= $3::date and (valid_to is null or valid_to >= $3::date) and is_active
-       order by valid_from desc limit 1`,
-      [customerId, productId, targetDate],
+  async resolveAnnualQuantityDiscount(customerId: string, productId: string) {
+    const result = await this.db.query<{ rank: string; discount_per_piece: string }>(
+      `select rank, discount_per_piece
+       from annual_quantity_discount_settings
+       where customer_id = $1 and product_id = $2 and is_active
+       limit 1`,
+      [customerId, productId],
     );
     const row = result.rows[0];
-    return row ? toNumber(row.unit_price) : null;
-  }
-
-  async resolveStandardUnitPrice(productId: string, targetDate: string): Promise<number | null> {
-    const result = await this.db.query<{ unit_price: string }>(
-      `select unit_price from customer_prices
-       where customer_id is null and product_id = $1
-         and valid_from <= $2::date and (valid_to is null or valid_to >= $2::date) and is_active
-       order by valid_from desc limit 1`,
-      [productId, targetDate],
-    );
-    const row = result.rows[0];
-    return row ? toNumber(row.unit_price) : null;
-  }
-
-  async resolveCustomerDiscountRate(customerId:string,targetDate:string):Promise<number|null>{
-    const result=await this.db.query<{discount_rate:string}>(`select discount_rate from customer_discount_rates
-      where customer_id=$1 and valid_from <= $2::date and (valid_to is null or valid_to >= $2::date) and is_active
-      order by valid_from desc limit 1`,[customerId,targetDate]);
-    return result.rows[0]?toNumber(result.rows[0].discount_rate):null;
+    return row ? { rank: row.rank, discountPerPiece: toNumber(row.discount_per_piece) } : null;
   }
 
   async resolveSupplierCost(

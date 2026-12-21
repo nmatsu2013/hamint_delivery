@@ -22,17 +22,14 @@ import type {
   AgentNextResponse,
   AiChatMessage,
   AiOrderCompleteRequest,
-  AiOrderDraft,
   AiOrderResultsRequest,
   AiOrderSessionSnapshot,
-  ObservedIds,
   PendingQuestion,
   ToolCall,
   ToolResult,
 } from '../../shared/ai-order.types.js';
 import {
   agentNextResponseSchema,
-  aiOrderDraftModelSchema,
   isKnownToolName,
   parseToolArgs,
   toolResultSchema,
@@ -85,31 +82,28 @@ export class AiOrderService {
     }
     const consumed = this.consumeResults(session, request.results, now);
     let sawDraft = false;
+    let sawDraftFailure = false;
     for (const { call, result } of consumed) {
-      if (call.name === 'fillOrderForm' && result.ok) {
+      if ((call.name === 'prepareOrderDraft' || call.name === 'preparePurchaseOrderDocumentDraft') && result.ok) {
         const data = (result.data ?? {}) as { applied?: unknown };
         if (data.applied !== false) {
-          this.assertReferencedIdsWereObserved(call.args, session.observedIds);
-          session.draft = call.args;
-          sawDraft = true;
-        }
-      } else if (call.name === 'fillPurchaseOrderDocumentForm' && result.ok) {
-        const data = (result.data ?? {}) as { applied?: unknown };
-        if (data.applied !== false) {
-          session.draft = null;
           sawDraft = true;
           session.messages.push({
             id: randomUUID(),
             role: 'assistant',
-            content: '発注書作成画面に内容を反映しました。左側の内容を確認して保存してください。',
+            content: call.name === 'preparePurchaseOrderDocumentDraft'
+              ? '端末内で発注データを照合し、発注書へ反映しました。内容を確認してから保存してください。'
+              : '端末内で受注下書きを照合しました。内容を確認してから登録してください。',
             createdAt: now.toISOString(),
           });
         }
+      } else if ((call.name === 'prepareOrderDraft' || call.name === 'preparePurchaseOrderDocumentDraft') && !result.ok) {
+        sawDraftFailure = true;
       }
     }
     session.status = sawDraft
       ? 'awaiting_approval'
-      : consumed.some((entry) => entry.call.name === 'askUser')
+      : sawDraftFailure || consumed.some((entry) => entry.call.name === 'askUser')
         ? 'needs_input'
         : 'running';
     this.touch(session, now, session.revision + 1);
@@ -122,6 +116,15 @@ export class AiOrderService {
 
   async getSession(actor: Actor, sessionId: string): Promise<AiOrderSessionSnapshot> {
     return this.toSnapshot(await this.requireSession(sessionId, actor));
+  }
+
+  /** 注文書ファイルを先に添付するため、空の会話を開始する（GAP-08）。 */
+  async createEmptySession(actor: Actor): Promise<AiOrderSessionSnapshot> {
+    const now = this.clock();
+    const session = this.newSession(randomUUID(), actor, now);
+    session.status = 'needs_input';
+    await this.sessions.createSession(session);
+    return this.toSnapshot(session);
   }
 
   async complete(actor: Actor, request: AiOrderCompleteRequest): Promise<AiOrderSessionSnapshot> {
@@ -170,6 +173,7 @@ export class AiOrderService {
     request: AgentNextRequest,
     input: string,
   ): Promise<AgentNextResponse> {
+    assertSafeExternalAiInput(input);
     const now = this.clock();
     const existingEvent = await this.sessions.getEvent(request.requestId);
     if (existingEvent) {
@@ -359,15 +363,8 @@ export class AiOrderService {
       reply.text,
       calls.map((call) => call.name),
     );
-    const stop = calls.some(
-      (call) =>
-        call.name === 'fillOrderForm' ||
-        call.name === 'fillPurchaseOrderDocumentForm' ||
-        call.name === 'askUser',
-    );
-    const hasDraft = calls.some(
-      (call) => call.name === 'fillOrderForm' || call.name === 'fillPurchaseOrderDocumentForm',
-    );
+    const stop = calls.some((call) => call.name === 'prepareOrderDraft' || call.name === 'preparePurchaseOrderDocumentDraft' || call.name === 'askUser');
+    const hasDraft = calls.some((call) => call.name === 'prepareOrderDraft' || call.name === 'preparePurchaseOrderDocumentDraft');
 
     session.messages.push({
       id: randomUUID(),
@@ -425,22 +422,14 @@ export class AiOrderService {
     ];
   }
 
-  private validateModelCalls(rawCalls: AiOrderModelCall[], observed: ObservedIds): ToolCall[] {
+  private validateModelCalls(rawCalls: AiOrderModelCall[], _observed: unknown): ToolCall[] {
     if (rawCalls.length === 0) return [];
     const calls = rawCalls.map((raw) => this.parseModelCall(raw));
     const stopCalls = calls.filter(
-      (call) =>
-        call.name === 'fillOrderForm' ||
-        call.name === 'fillPurchaseOrderDocumentForm' ||
-        call.name === 'askUser',
+      (call) => call.name === 'prepareOrderDraft' || call.name === 'preparePurchaseOrderDocumentDraft' || call.name === 'askUser',
     );
     if (stopCalls.length > 0 && calls.length > 1) {
       throw new AiUpstreamError('AIが確定操作と他の操作を同時に要求しました。');
-    }
-    for (const call of calls) {
-      if (call.name === 'fillOrderForm') {
-        this.assertReferencedIdsWereObserved(call.args, observed);
-      }
     }
     return calls;
   }
@@ -448,17 +437,6 @@ export class AiOrderService {
   private parseModelCall(raw: AiOrderModelCall): ToolCall {
     if (!isKnownToolName(raw.name)) {
       throw new AiUpstreamError('AIが許可されていない操作を要求しました。');
-    }
-    if (raw.name === 'fillOrderForm') {
-      const parsed = aiOrderDraftModelSchema.safeParse(raw.args);
-      if (!parsed.success) {
-        throw new AiUpstreamError('AIが生成した受注内容の形式が不正です。');
-      }
-      const draft: AiOrderDraft = {
-        ...parsed.data,
-        draftId: parsed.data.draftId ?? randomUUID(),
-      };
-      return { id: raw.id, name: 'fillOrderForm', args: draft };
     }
     try {
       return {
@@ -511,9 +489,6 @@ export class AiOrderService {
         toolCallId: call.id,
         toolName: call.name,
       });
-      if (result.ok) {
-        this.collectObservedIds(session.observedIds, call, result.data);
-      }
       consumed.push({ call, result });
     }
     if (byId.size > 0) {
@@ -521,32 +496,6 @@ export class AiOrderService {
     }
     session.pendingToolCalls = [];
     return consumed;
-  }
-
-  private collectObservedIds(observed: ObservedIds, call: ToolCall, data: unknown): void {
-    const ids = readItemIds(data);
-    if (call.name === 'searchCustomers') {
-      observed.customerIds = mergeIds(observed.customerIds, ids);
-    } else if (call.name === 'getCustomerAddresses') {
-      observed.addressIds = mergeIds(observed.addressIds, ids);
-    } else if (call.name === 'searchProducts') {
-      observed.productIds = mergeIds(observed.productIds, ids);
-    }
-  }
-
-  /** 下書きの顧客ID・配送先ID・商品IDが、当該セッションの検索結果に存在することを確認する。 */
-  private assertReferencedIdsWereObserved(draft: AiOrderDraft, observed: ObservedIds): void {
-    const missing: string[] = [];
-    if (!observed.customerIds.includes(draft.customerId)) missing.push('customerId');
-    if (!observed.addressIds.includes(draft.shipToId)) missing.push('shipToId');
-    for (const line of draft.lines) {
-      if (!observed.productIds.includes(line.productId)) missing.push(`productId:${line.productId}`);
-    }
-    if (missing.length > 0) {
-      throw new ValidationError('AIが検索結果に存在しないIDを受注内容に使用しました', {
-        fields: missing,
-      });
-    }
   }
 
   private toSnapshot(session: AiOrderSession): AiOrderSessionSnapshot {
@@ -637,17 +586,20 @@ export class AiOrderService {
   }
 }
 
-function readItemIds(data: unknown): string[] {
-  if (data === null || typeof data !== 'object') return [];
-  const items = (data as { items?: unknown }).items;
-  if (!Array.isArray(items)) return [];
-  return items
-    .map((item) => (item !== null && typeof item === 'object' ? (item as { id?: unknown }).id : null))
-    .filter((id): id is string => typeof id === 'string' && id.length > 0);
-}
-
-function mergeIds(existing: string[], next: string[]): string[] {
-  return [...new Set([...existing, ...next])];
+/** DeepSeekへ送る前に、誤入力されやすい機微情報をサーバー側でも拒否する。 */
+function assertSafeExternalAiInput(input: string): void {
+  const prohibited = [
+    /[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/u,
+    /(?:\+?81[-\s]?)?0\d{1,4}[-\s]?\d{1,4}[-\s]?\d{3,4}/u,
+    /(?:〒\s*)?\d{3}[-ー]\d{4}/u,
+    /(?:東京都|北海道|(?:京都|大阪)府|.{2,3}県).{0,40}(?:市|区|町|村)/u,
+    /(患者|医師|口座|振込先|住所|メールアドレス|備考|パスワード|API\s*キー)/iu,
+  ];
+  if (prohibited.some((pattern) => pattern.test(input))) {
+    throw new ValidationError(
+      '住所・電話番号・メールアドレス・患者/医師情報・支払情報・備考などはAIへ送信できません。該当情報を削除して再入力してください。',
+    );
+  }
 }
 
 function derivePendingQuestion(messages: AiChatMessage[]): PendingQuestion | null {

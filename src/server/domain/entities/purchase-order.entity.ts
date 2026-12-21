@@ -31,7 +31,14 @@ export interface PurchaseOrderEntity {
   supplierId: string;
   supplierName?: string;
   orderedDate: string;
+  /** 旧列（互換期間用） */
   promisedDate: string | null;
+  /** 納期予定日（発送予定日） */
+  scheduledShipDate: string | null;
+  /** 納期確定日（発送確定日） */
+  confirmedShipDate: string | null;
+  cancelReason?: string | null;
+  cancelledAt?: string | null;
   currency: string;
   totalAmount: number;
   status: PurchaseOrderStatus;
@@ -52,6 +59,8 @@ export interface PurchaseOrderSummaryEntity {
   supplierName: string;
   orderedDate: string;
   promisedDate: string | null;
+  scheduledShipDate?: string | null;
+  confirmedShipDate?: string | null;
   currency: string;
   totalAmount: number;
   status: PurchaseOrderStatus;
@@ -71,19 +80,24 @@ export interface UpdatePurchaseOrderManagementInput {
 export interface UpdatePurchaseOrderInput {
   supplierId: string;
   orderedDate: string;
-  promisedDate: string | null;
-  status: PurchaseOrderStatus;
+  scheduledShipDate: string | null;
+  confirmedShipDate: string | null;
   currency: string;
   note: string | null;
   boxStatus: string | null;
   packingListStatus: string | null;
   payoneerSubmittedDate: string | null;
   lines: Array<{ id: string; quantity: number; unitCost: number }>;
+  newSalesOrderLineIds?: string[];
+}
+
+export interface CancelPurchaseOrderInput {
+  reason: string;
 }
 
 export interface CreatePurchaseOrderInput {
   salesOrderLineIds: string[];
-  promisedDate?: string;
+  scheduledShipDate?: string;
   note?: string;
   prepaymentOverride?: { reason: string };
 }

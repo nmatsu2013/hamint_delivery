@@ -5,7 +5,7 @@ const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'YYYY-MM-DD形式で�
 export const CreateSalesOrderSchema = z.object({
   customerId: z.string().uuid(),
   shipToId: z.string().uuid(),
-  requestedDate: dateString.optional(),
+  customerRequestNote: z.string().trim().max(2000).optional(),
   note: z.string().optional(),
   salesRep: z.string().nullable().optional(),
   orderChannel: z.string().trim().min(1, '受注方法を選んでください'),
@@ -43,6 +43,19 @@ export const UpdateSalesOrderManagementSchema = z.object({
     .optional(),
 });
 
+export const SaveSalesOrderLineSchema = z.object({
+  productId: z.string().uuid(),
+  quantity: z.number().int().positive('数量は1以上の整数で入力してください'),
+  orderUnit: z.string().nullable().optional(),
+  pieceQty: z.number().int().min(0, '本数は0以上で入力してください').nullable().optional(),
+  productNote: z.string().max(2000).nullable().optional(),
+});
+
+export const CancelSalesOrderLinesSchema = z.object({
+  lineIds: z.array(z.string().uuid()).min(1, '取消対象を選択してください'),
+  reason: z.string().trim().min(1, '取消理由を入力してください').max(2000),
+});
+
 export const CreateOrderStatusNoteSchema = z.object({
   notedOn: dateString.optional(),
   content: z
@@ -55,7 +68,7 @@ export const CreateOrderStatusNoteSchema = z.object({
 
 export const CreatePurchaseOrdersFromSoSchema = z.object({
   salesOrderLineIds: z.array(z.string().uuid()).min(1, '受注明細を1件以上指定してください'),
-  promisedDate: dateString.optional(),
+  scheduledShipDate: dateString.optional(),
   note: z.string().optional(),
   prepaymentOverride: z.object({ reason:z.string().trim().min(1,'理由を入力してください') }).optional(),
 });
@@ -69,8 +82,8 @@ export const UpdatePurchaseOrderManagementSchema = z.object({
 export const UpdatePurchaseOrderSchema = z.object({
   supplierId: z.string().uuid(),
   orderedDate: dateString,
-  promisedDate: dateString.nullable(),
-  status: z.enum(['下書き', '発注済', '配達中', '一部入荷', '入荷完了', '取消']),
+  scheduledShipDate: dateString.nullable(),
+  confirmedShipDate: dateString.nullable(),
   currency: z.string().regex(/^[A-Z]{3}$/, '通貨は3文字の英大文字で入力してください'),
   note: z.string().max(2000).nullable(),
   boxStatus: z.string().nullable(),
@@ -81,6 +94,11 @@ export const UpdatePurchaseOrderSchema = z.object({
     quantity: z.number().int().positive('数量は1以上で入力してください'),
     unitCost: z.number().min(0, '仕入単価は0以上で入力してください'),
   })).min(1, '発注明細は1件以上必要です'),
+  newSalesOrderLineIds: z.array(z.string().uuid()).max(100).optional(),
+});
+
+export const CancelPurchaseOrderSchema = z.object({
+  reason: z.string().trim().min(1, '取消理由を入力してください').max(2000),
 });
 
 export const CreateInternationalShipmentSchema = z.object({
@@ -128,6 +146,7 @@ const nullableText = z.string().nullable().optional();
 export const UpdateShipmentSchema = z.object({
   carrier: nullableText,
   blAwbNo: nullableText,
+  trackingNo: nullableText,
   carrierBookedDate: nullableDate,
   etd: nullableDate,
   shippedDate: nullableDate,
@@ -137,6 +156,11 @@ export const UpdateShipmentSchema = z.object({
 
 export const MarkDeliveredSchema = z.object({
   deliveredDate: dateString,
+});
+
+export const CorrectDeliveredDateSchema = z.object({
+  deliveredDate: dateString,
+  reason: z.string().trim().min(1, '訂正理由を入力してください').max(2000),
 });
 
 export const InspectAndReceiveSchema = z.object({
@@ -156,16 +180,45 @@ export const CreateInvoiceSchema = z.object({
   salesOrderId: z.string().uuid(),
   invoiceDate: dateString.optional(),
   dueDate: dateString.optional(),
+  currency: z.enum(['JPY', 'USD', 'KRW']).optional(),
+  applyAnnualQuantityDiscount: z.boolean().optional(),
 });
 
-export const CreateMonthlyInvoiceSchema = z.object({
-  customerId: z.string().uuid(),
-  billingMonth: z.string().regex(/^\d{4}-\d{2}$/, 'YYYY-MM形式で入力してください'),
+export const PreviewInvoiceSchema = z.object({
+  salesOrderId: z.string().uuid(),
   invoiceDate: dateString.optional(),
+  currency: z.enum(['JPY', 'USD', 'KRW']),
+  applyAnnualQuantityDiscount: z.boolean().optional(),
+});
+
+export const CreateMonthlyInvoiceSchema = z
+  .object({
+    customerId: z.string().uuid().optional(),
+    billingAccountId: z.string().uuid().optional(),
+    billingMonth: z.string().regex(/^\d{4}-\d{2}$/, 'YYYY-MM形式で入力してください'),
+    invoiceDate: dateString.optional(),
+    currency: z.enum(['JPY', 'USD', 'KRW']).optional(),
+    applyAnnualQuantityDiscount: z.boolean().optional(),
+  })
+  .refine((value) => Boolean(value.billingAccountId || value.customerId), {
+    message: '顧客IDまたは請求先IDを指定してください',
+  });
+
+export const CreateInvoiceDocumentSchema = z.object({
+  note: nullableText,
+});
+
+export const AddInvoiceSendHistorySchema = z.object({
+  invoiceDocumentId: z.string().uuid().nullable().optional(),
+  sentAt: z.string().min(1).optional(),
+  sendMethod: nullableText,
+  destination: nullableText,
+  note: nullableText,
 });
 
 export const UpdateInvoiceSendingSchema = z.object({
   amount: z.number().positive('請求額は0より大きい金額を入力してください').optional(),
+  changeReason: z.string().trim().min(1).max(2000).optional(),
   sentDate: nullableDate,
   sendMethod: nullableText,
   documentUrl: z
@@ -187,6 +240,14 @@ export const RecordPaymentSchema = z.object({
   paidDate: dateString,
   method: z.string().optional(),
   fee: z.number().min(0).optional(),
+});
+
+export const UpdatePaymentSchema = RecordPaymentSchema.extend({
+  reason: z.string().trim().min(1, '訂正理由を入力してください').max(2000),
+});
+
+export const CancelPaymentSchema = z.object({
+  reason: z.string().trim().min(1, '取消理由を入力してください').max(2000),
 });
 
 export const UpdatePaymentStatusSchema = z.object({
@@ -239,6 +300,10 @@ export const CreateCustomerSchema = z.object({
   effectiveFrom: dateString,
   effectiveTo: dateString.nullable().optional().default(null),
   defaultAddress: CreateCustomerAddressSchema,
+  medicalCorporationId: z.string().uuid().nullable().optional().default(null),
+  billingAccountId: z.string().uuid().nullable().optional().default(null),
+  billingAccountValidFrom: dateString.nullable().optional().default(null),
+  representativeDoctorId: z.string().uuid().nullable().optional().default(null),
 });
 
 export const UpdateCustomerSchema = z.object({
@@ -258,6 +323,48 @@ export const UpdateCustomerSchema = z.object({
   effectiveFrom: dateString.optional(),
   effectiveTo: dateString.nullable().optional(),
   expectedUpdatedAt: z.string().optional(),
+  medicalCorporationId: z.string().uuid().nullable().optional(),
+  representativeDoctorId: z.string().uuid().nullable().optional(),
+});
+
+export const CustomerBillingAssignmentSchema = z.object({
+  billingAccountId: z.string().uuid(),
+  validFrom: dateString.optional(),
+  validTo: dateString.nullable().optional().default(null),
+});
+
+export const CreateBillingAccountSchema = z.object({
+  billingCode: z.string().trim().min(1, '請求先コードを入力してください').max(50),
+  billingName: z.string().trim().min(1, '請求先名を入力してください').max(200),
+  billingNameKana: z.string().trim().max(200).nullable().optional().default(null),
+  contactName: z.string().trim().max(200).nullable().optional().default(null),
+  email: z.string().trim().email('メール形式が不正です').max(200).nullable().optional().default(null),
+  postalCode: z.string().trim().max(20).nullable().optional().default(null),
+  address: z.string().trim().max(500).nullable().optional().default(null),
+  tel: z.string().trim().max(50).nullable().optional().default(null),
+  billingCycle: z.enum(['per_order', 'monthly']).default('per_order'),
+  closingDay: z.number().int().min(1).max(31).nullable().optional().default(null),
+  paymentTerms: z.string().trim().max(200).nullable().optional().default(null),
+  invoiceAddresseeType: z.enum(['billing_name', 'corporation', 'clinic']).default('billing_name'),
+  note: z.string().trim().max(2000).nullable().optional().default(null),
+});
+
+export const UpdateBillingAccountSchema = CreateBillingAccountSchema.partial().extend({
+  isActive: z.boolean().optional(),
+});
+
+export const CreateMedicalCorporationSchema = z.object({
+  corporationCode: z.string().trim().min(1, '医療法人コードを入力してください').max(50),
+  corporationName: z.string().trim().min(1, '医療法人名を入力してください').max(200),
+  corporationNameKana: z.string().trim().max(200).nullable().optional().default(null),
+  postalCode: z.string().trim().max(20).nullable().optional().default(null),
+  address: z.string().trim().max(500).nullable().optional().default(null),
+  tel: z.string().trim().max(50).nullable().optional().default(null),
+  note: z.string().trim().max(2000).nullable().optional().default(null),
+});
+
+export const UpdateMedicalCorporationSchema = CreateMedicalCorporationSchema.partial().extend({
+  isActive: z.boolean().optional(),
 });
 
 export const CustomerHistorySchema = z.object({
@@ -285,6 +392,7 @@ export const UpdateDoctorSchema = z.object({
   message: z.string().trim().max(4000).nullable().optional(),
   employeeIdentifier: z.string().trim().max(200).nullable().optional(),
   employeeNumber: z.string().trim().max(200).nullable().optional(),
+  medicalLicenseNo: z.string().trim().max(100).nullable().optional(),
   status: z.string().trim().min(1).max(30).optional(),
   effectiveFrom: dateString.optional(),
   effectiveTo: dateString.nullable().optional(),
@@ -307,6 +415,8 @@ export const CreateImportApplicationSchema = z.object({
   assigneeId: z.string().uuid().optional(),
   note: z.string().optional(),
   customsBroker: z.string().optional(),
+  carrier: z.string().trim().max(100).nullable().optional(),
+  costNote: z.string().trim().max(2000).nullable().optional(),
   mhlwApplicationNo: z.string().optional(),
   carrierSubmittedDate: dateString.optional(),
   carrierBookedDate: dateString.optional(),
@@ -334,6 +444,8 @@ export const UpdateImportApplicationStatusSchema = z.object({
   note: z.string().optional(),
   customsBroker: z.string().optional(),
   importPermitDate: dateString.optional(),
+  carrier: z.string().trim().max(100).nullable().optional(),
+  costNote: z.string().trim().max(2000).nullable().optional(),
   mhlwApplicationNo: z.string().optional(),
   carrierSubmittedDate: dateString.optional(),
   carrierBookedDate: dateString.optional(),

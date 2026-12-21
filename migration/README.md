@@ -18,6 +18,15 @@
 - [`0014_delivery_schedules.sql`](./0014_delivery_schedules.sql): 顧客・製品別の週間配送スケジュールとサンプル日程を追加
 - [`0015_import_application_awb.sql`](./0015_import_application_awb.sql): 輸入申請にAWB（航空運送状番号）を追加
 - [`products-seed.sql`](./products-seed.sql): サンプルデータ（製品28件・さくら美容クリニック1件・受注6件・発注4件・輸入申請4件・配送5件・ロット3件・請求2件）
+- [`0037_customer_billing_hierarchy.sql`](./0037_customer_billing_hierarchy.sql): 請求先 `billing_accounts`・医療法人 `medical_corporations`・院の請求先割当 `customer_billing_assignments` を追加し、既存顧客・請求を移行（GAP-01）
+- [`0038_representative_doctor.sql`](./0038_representative_doctor.sql): 医師免許番号と代表医師IDを追加し、最古の有効医師を代表者として補完（GAP-02）
+- [`0039_sales_order_global_sequence.sql`](./0039_sales_order_global_sequence.sql): 受注の受付順全体通番 `reception_no` とDB sequenceを追加（GAP-03）
+- [`0040_purchase_order_shipping_dates.sql`](./0040_purchase_order_shipping_dates.sql): 発注の納期予定日・納期確定日・取消理由を追加し、既存希望納期を経過メモへ移行（GAP-04/05）
+- [`0041_invoice_documents_and_send_history.sql`](./0041_invoice_documents_and_send_history.sql): 請求書帳票版 `invoice_documents` と送付履歴 `invoice_send_history` を追加（GAP-06）
+- [`0042_import_application_cleanup.sql`](./0042_import_application_cleanup.sql): 申告番号の退避・削除、輸送業者・輸入費用メモを追加（GAP-07）
+- [`0046_add_visit_order_channel.sql`](./0046_add_visit_order_channel.sql): 受注方法に「訪問」を追加
+- [`0047_billing_account_contact.sql`](./0047_billing_account_contact.sql): 請求先にご担当者欄を追加
+- [`0048_transfer_method_options.sql`](./0048_transfer_method_options.sql): 入金方法 `TransferMethod` の選択肢を追加
 
 ## 適用方法
 

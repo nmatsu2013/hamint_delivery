@@ -6,6 +6,10 @@ import { OptionSelect } from '../components/elements/OptionSelect';
 import { StatusPill } from '../components/elements/StatusPill';
 import { ErrorAlert, LoadingState, SuccessAlert } from '../components/elements/StateViews';
 import { ProgressStepper } from '../features/salesOrders/components/ProgressStepper';
+import { OrderLinesEditor } from '../features/salesOrders/components/OrderLinesEditor';
+import { OrderPurchaseOrdersPanel } from '../features/purchaseOrders/components/OrderPurchaseOrdersPanel';
+import { OrderShipmentsPanel } from '../features/shipments/components/OrderShipmentsPanel';
+import { OrderHistoryPanel } from '../features/salesOrders/components/OrderHistoryPanel';
 import {
   addOrderStatusNote,
   cancelSalesOrder,
@@ -13,7 +17,7 @@ import {
   getSalesOrderDetail,
   updateSalesOrderManagement,
 } from '../features/salesOrders/api/salesOrdersApi';
-import { createInvoice, recordPayment } from '../features/billing/api/billingApi';
+import { cancelPayment, createInvoice, previewInvoice, recordPayment, updateInvoiceSending, updatePayment } from '../features/billing/api/billingApi';
 import { formatCurrency, formatDate, formatNumber, todayInputValue } from '../lib/format';
 import type { Invoice } from '../types/api';
 
@@ -23,21 +27,10 @@ interface OrderDetailPageProps {
   onClose?: () => void;
 }
 
-function priceSourceText(source: string | null | undefined): string {
-  switch (source) {
-    case 'customer_price':
-      return '顧客別単価を適用（年間数量割引は重複適用なし）';
-    case 'discount_rate':
-      return '年間数量割引を適用';
-    case 'product_new_price':
-      return '製品新価格';
-    case 'standard':
-      return '標準単価';
-    case 'manual':
-      return '手動設定';
-    default:
-      return '—';
-  }
+function addInputDays(value: string, days: number): string {
+  const date = new Date(`${value}T00:00:00`);
+  date.setDate(date.getDate() + days);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
 export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDetailPageProps = {}) {
@@ -50,8 +43,19 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
   // 請求作成ステート
   const [showInvoiceForm, setShowInvoiceForm] = useState(false);
   const [invoiceDate, setInvoiceDate] = useState(todayInputValue());
-  const [dueDate, setDueDate] = useState('');
+  const [invoiceCurrency, setInvoiceCurrency] = useState<'JPY' | 'USD' | 'KRW'>('JPY');
+  const [applyAnnualDiscount, setApplyAnnualDiscount] = useState(false);
+  const [dueDate, setDueDate] = useState(() => {
+    const date = new Date();
+    date.setDate(date.getDate() + 14);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  });
+  const [dueDateTouched, setDueDateTouched] = useState(false);
   const [invoiceError, setInvoiceError] = useState<unknown>(null);
+  const [editingInvoiceId, setEditingInvoiceId] = useState<string | null>(null);
+  const [invoiceEditAmount, setInvoiceEditAmount] = useState('');
+  const [invoiceEditDueDate, setInvoiceEditDueDate] = useState('');
+  const [invoiceEditReason, setInvoiceEditReason] = useState('');
 
   // 入金登録ステート
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null);
@@ -60,6 +64,15 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
   const [paymentMethod, setPaymentMethod] = useState('銀行振込');
   const [paymentFee, setPaymentFee] = useState<number>(0);
   const [paymentError, setPaymentError] = useState<unknown>(null);
+  const [editingPayment, setEditingPayment] = useState<{
+    invoiceId: string;
+    paymentId: string;
+    paidAmount: string;
+    paidDate: string;
+    method: string;
+    fee: string;
+    reason: string;
+  } | null>(null);
 
   // 運用情報編集ステート
   const [editingManagement, setEditingManagement] = useState(false);
@@ -89,6 +102,12 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
     queryFn: () => getSalesOrderDetail(id as string),
     enabled: Boolean(id),
   });
+  const invoicePreviewQuery = useQuery({
+    queryKey: ['invoice-preview', id, invoiceDate, invoiceCurrency, applyAnnualDiscount],
+    queryFn: () => previewInvoice({ salesOrderId: id as string, invoiceDate: invoiceDate || undefined, currency: invoiceCurrency, applyAnnualQuantityDiscount: applyAnnualDiscount }),
+    enabled: Boolean(id && showInvoiceForm && invoiceDate),
+    retry: false,
+  });
 
   const cancelMutation = useMutation({
     mutationFn: () => cancelSalesOrder(id as string),
@@ -107,6 +126,8 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
         salesOrderId: id as string,
         invoiceDate: invoiceDate || undefined,
         dueDate: dueDate || undefined,
+        currency: invoiceCurrency,
+        applyAnnualQuantityDiscount: applyAnnualDiscount,
       }),
     onSuccess: (newInvoice) => {
       setMessage(`請求 ${newInvoice.invoiceNo} を作成しました（税込 ${formatCurrency(newInvoice.amount, newInvoice.currency)}）`);
@@ -120,9 +141,27 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
     onError: (err) => setInvoiceError(err),
   });
 
+  const updateInvoiceMutation = useMutation({
+    mutationFn: (input: { invoiceId: string; amount: number; dueDate: string | null; changeReason: string }) => {
+      if (!Number.isFinite(input.amount) || input.amount <= 0) throw new Error('請求額は0より大きい金額を入力してください');
+      if (!input.changeReason.trim()) throw new Error('変更理由を入力してください');
+      return updateInvoiceSending(input.invoiceId, { amount: input.amount, dueDate: input.dueDate, changeReason: input.changeReason });
+    },
+    onSuccess: () => {
+      setMessage('請求情報を変更しました');
+      setEditingInvoiceId(null);
+      setInvoiceError(null);
+      void queryClient.invalidateQueries({ queryKey: ['sales-order-detail', id] });
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+      void queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
+    },
+    onError: setInvoiceError,
+  });
+
   const paymentMutation = useMutation({
     mutationFn: () => {
       if (!payingInvoiceId) throw new Error('請求が選択されていません');
+      if (!paymentMethod) throw new Error('入金方法を選択してください');
       return recordPayment(payingInvoiceId, {
         paidAmount,
         paidDate,
@@ -144,6 +183,46 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
       void queryClient.invalidateQueries({ queryKey: ['invoices'] });
     },
     onError: (err) => setPaymentError(err),
+  });
+
+  const paymentCorrectionMutation = useMutation({
+    mutationFn: (input: {
+      invoiceId: string;
+      paymentId: string;
+      paidAmount: number;
+      paidDate: string;
+      method?: string;
+      fee?: number;
+      reason: string;
+    }) => {
+      if (!Number.isFinite(input.paidAmount) || input.paidAmount <= 0) throw new Error('入金額は0より大きい金額を入力してください');
+      if (!input.paidDate) throw new Error('入金日を入力してください');
+      if (!input.method) throw new Error('入金方法を選択してください');
+      if (!input.reason.trim()) throw new Error('変更理由を入力してください');
+      return updatePayment(input.invoiceId, input.paymentId, input);
+    },
+    onSuccess: () => {
+      setMessage('入金情報を変更しました');
+      setEditingPayment(null);
+      setPaymentError(null);
+      void queryClient.invalidateQueries({ queryKey: ['sales-order-detail', id] });
+      void queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+    },
+    onError: setPaymentError,
+  });
+
+  const paymentCancelMutation = useMutation({
+    mutationFn: (input: { invoiceId: string; paymentId: string; reason: string }) =>
+      cancelPayment(input.invoiceId, input.paymentId, input.reason),
+    onSuccess: () => {
+      setMessage('入金情報を取消しました');
+      setPaymentError(null);
+      void queryClient.invalidateQueries({ queryKey: ['sales-order-detail', id] });
+      void queryClient.invalidateQueries({ queryKey: ['sales-orders'] });
+      void queryClient.invalidateQueries({ queryKey: ['invoices'] });
+    },
+    onError: setPaymentError,
   });
 
   const managementMutation = useMutation({
@@ -222,6 +301,27 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
     setPaymentError(null);
   };
 
+  const handleStartInvoiceEdit = (invoice: Invoice) => {
+    setEditingInvoiceId(invoice.id);
+    setInvoiceEditAmount(String(invoice.amount));
+    setInvoiceEditDueDate(invoice.dueDate ?? '');
+    setInvoiceEditReason('');
+    setInvoiceError(null);
+  };
+
+  const handleStartPaymentEdit = (invoiceId: string, payment: Invoice['payments'][number]) => {
+    setEditingPayment({
+      invoiceId,
+      paymentId: payment.id,
+      paidAmount: String(payment.paidAmount),
+      paidDate: payment.paidDate,
+      method: payment.method ?? '銀行振込',
+      fee: payment.fee === null ? '' : String(payment.fee),
+      reason: '',
+    });
+    setPaymentError(null);
+  };
+
   const detail = detailQuery.data;
   const order = detail?.order;
 
@@ -238,7 +338,7 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
   };
 
   return (
-    <main className={embedded ? 'page order-detail-embedded' : 'page'}>
+    <main className={embedded ? 'page order-detail-page order-detail-embedded' : 'page order-detail-page'}>
       <div className="inline" style={{ justifyContent: 'space-between' }}>
         {embedded ? (
           <button type="button" className="order-detail-close" onClick={onClose} aria-label="受注明細を閉じる">
@@ -317,7 +417,7 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                 <Info label="顧客" value={order.customerName ?? '—'} />
                 <Info label="配送先" value={order.shipToName ?? '—'} />
                 <Info label="受注日" value={formatDate(order.orderDate)} />
-                <Info label="希望納期" value={formatDate(order.requestedDate)} />
+                <Info label="受付No." value={order.receptionNo != null ? String(order.receptionNo).padStart(6, '0') : '—'} />
                 <Info label="合計金額（税抜）" value={formatCurrency(order.totalAmount, order.currency)} />
                 <Info label="入金状況" value={order.paymentStatus ?? '未請求'} />
                 <Info label="営業担当" value={order.salesRep ?? '—'} />
@@ -441,255 +541,7 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
             )}
           </section>
 
-          <section className="card">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">受注明細</h2>
-                <p className="card-subtitle">確定単価は受注時点の単価です</p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => window.open(`/master?table=customer_prices&customerId=${order.customerId}`, '_blank', 'noopener')}
-              >
-                顧客別価格を確認
-              </button>
-            </div>
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>製品</th>
-                    <th>規格</th>
-                    <th className="align-right">数量</th>
-                    <th>単位</th>
-                    <th className="align-right">本数</th>
-                    <th>製品備考</th>
-                    <th className="align-right">確定単価</th>
-                    <th className="align-right">標準単価</th>
-                    <th className="align-right">年間数量割引</th>
-                    <th>価格根拠</th>
-                    <th className="align-right">金額</th>
-                    <th>明細ステータス</th>
-                    <th>発注番号</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {order.lines.map((line) => {
-                    const po = detail.purchaseOrders.find((purchase) =>
-                      purchase.lines.some((poLine) => poLine.salesOrderLineId === line.id),
-                    );
-                    return (
-                      <tr key={line.id}>
-                        <td>
-                          <div style={{ fontWeight: 700 }}>{line.productName}</div>
-                          <div className="subtle">{line.productCode}</div>
-                        </td>
-                        <td>{[line.modelNo, line.specNote].filter(Boolean).join(' / ') || '—'}</td>
-                        <td className="align-right nowrap">{formatNumber(line.quantity)}</td>
-                        <td>{line.orderUnit ?? '—'}</td>
-                        <td className="align-right nowrap">
-                          {line.pieceQty !== null ? formatNumber(line.pieceQty) : '—'}
-                        </td>
-                        <td>{line.productNote ?? '—'}</td>
-                        <td className="align-right amount">
-                          {formatCurrency(line.unitPrice, line.currency)}
-                        </td>
-                        <td className="align-right">
-                          {line.listUnitPrice !== null && line.listUnitPrice !== undefined
-                            ? formatCurrency(line.listUnitPrice, line.currency)
-                            : '—'}
-                        </td>
-                        <td className="align-right">
-                          {line.discountRate !== null && line.discountRate !== undefined
-                            ? `${line.discountRate}%`
-                            : '年間数量割引なし'}
-                        </td>
-                        <td>{priceSourceText(line.priceSource)}</td>
-                        <td className="align-right amount">
-                          {formatCurrency(line.unitPrice * line.quantity, line.currency)}
-                        </td>
-                        <td>
-                          <StatusPill status={line.lineStatus} />
-                        </td>
-                        <td className="mono">{po?.poNo ?? '—'}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </section>
-
-          <section className="card card-pad">
-            <h2 className="section-title">経過メモ</h2>
-            {noteError ? <ErrorAlert error={noteError} /> : null}
-            <div className="form-grid" style={{ marginBottom: 16 }}>
-              <div className="field">
-                <label htmlFor="statusNoteDate">日付</label>
-                <input
-                  id="statusNoteDate"
-                  type="date"
-                  value={noteDate}
-                  onChange={(e) => setNoteDate(e.target.value)}
-                />
-              </div>
-              <div className="field span-2">
-                <label htmlFor="statusNoteContent">内容</label>
-                <div className="inline" style={{ gap: 8 }}>
-                  <input
-                    id="statusNoteContent"
-                    type="text"
-                    value={noteContent}
-                    onChange={(e) => setNoteContent(e.target.value)}
-                    placeholder="確認・連絡の経過を入力"
-                    style={{ flex: 1 }}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-sm"
-                    disabled={addNoteMutation.isPending || !noteContent.trim()}
-                    onClick={() => addNoteMutation.mutate()}
-                  >
-                    {addNoteMutation.isPending ? '追加中…' : 'メモを追加'}
-                  </button>
-                </div>
-              </div>
-            </div>
-            {(detail.notes ?? []).length === 0 ? (
-              <div className="subtle">経過メモはまだありません</div>
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>日付</th>
-                      <th>内容</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.notes.map((n) => (
-                      <tr key={n.id}>
-                        <td className="nowrap">{formatDate(n.notedOn)}</td>
-                        <td>{n.content}</td>
-                        <td className="align-right">
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            disabled={deleteNoteMutation.isPending}
-                            onClick={() => deleteNoteMutation.mutate(n.id)}
-                          >
-                            削除
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="card">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">発注情報</h2>
-                <p className="card-subtitle">受注明細に紐づく仕入先への発注</p>
-              </div>
-              <Link className="btn btn-secondary btn-sm" to={`/purchase-orders?orderId=${order.id}`}>
-                発注を作成・確認
-              </Link>
-            </div>
-            {detail.purchaseOrders.length === 0 ? (
-              <div className="empty-state">まだ発注がありません</div>
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>発注番号</th>
-                      <th>仕入先</th>
-                      <th>発注日</th>
-                      <th>納期回答</th>
-                      <th>状態</th>
-                      <th className="align-right">数量</th>
-                      <th className="align-right">金額</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.purchaseOrders.map((po) => (
-                      <tr key={po.id}>
-                        <td className="mono">{po.poNo}</td>
-                        <td>{po.supplierName ?? '—'}</td>
-                        <td className="nowrap">{formatDate(po.orderedDate)}</td>
-                        <td className="nowrap">{formatDate(po.promisedDate)}</td>
-                        <td>
-                          <StatusPill status={po.status} />
-                        </td>
-                        <td className="align-right">
-                          {formatNumber(po.lines.reduce((total, line) => total + line.quantity, 0))}
-                        </td>
-                        <td className="align-right amount">
-                          {formatCurrency(po.totalAmount, po.currency)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="card">
-            <div className="card-header">
-              <div>
-                <h2 className="card-title">輸入申請・国際輸送</h2>
-                <p className="card-subtitle">書類準備から通関許可までの記録</p>
-              </div>
-              <Link className="btn btn-secondary btn-sm" to={`/imports?orderId=${order.id}`}>
-                輸入申請を確認
-              </Link>
-            </div>
-            {detail.importApplications.length === 0 ? (
-              <div className="empty-state">輸入申請はまだありません</div>
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>申請番号</th>
-                      <th>発注番号</th>
-                      <th>申請種別</th>
-                      <th>申請日</th>
-                      <th>確認完了日</th>
-                      <th>輸入許可日</th>
-                      <th>状態</th>
-                      <th className="align-right">書類</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.importApplications.map((application) => (
-                      <tr key={application.id}>
-                        <td className="mono">{application.applicationNo}</td>
-                        <td className="mono">{application.purchaseOrderNo ?? '—'}</td>
-                        <td>{application.applicationType}</td>
-                        <td className="nowrap">{formatDate(application.appliedDate)}</td>
-                        <td className="nowrap">{formatDate(application.confirmedDate)}</td>
-                        <td className="nowrap">{formatDate(application.importPermitDate)}</td>
-                        <td>
-                          <StatusPill status={application.status} />
-                        </td>
-                        <td className="align-right">
-                          {formatNumber(application.documents.length)}件
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+          <OrderLinesEditor order={order} />
 
           <section className="card">
             <div className="card-header">
@@ -747,23 +599,41 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                       id="detailInvoiceDate"
                       type="date"
                       value={invoiceDate}
-                      onChange={(e) => setInvoiceDate(e.target.value)}
+                      onChange={(e) => {
+                        setInvoiceDate(e.target.value);
+                        if (!dueDateTouched && e.target.value) setDueDate(addInputDays(e.target.value, 14));
+                      }}
                     />
                   </div>
                   <div className="field">
-                    <label htmlFor="detailDueDate">支払期限（未入力なら30日後）</label>
+                    <label htmlFor="detailDueDate">支払期限（初期値は請求日の14日後）</label>
                     <input
                       id="detailDueDate"
                       type="date"
                       value={dueDate}
-                      onChange={(e) => setDueDate(e.target.value)}
+                      onChange={(e) => { setDueDate(e.target.value); setDueDateTouched(true); }}
                     />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="detailInvoiceCurrency">請求書の通貨 *</label>
+                    <select id="detailInvoiceCurrency" value={invoiceCurrency} onChange={(e) => setInvoiceCurrency(e.target.value as 'JPY' | 'USD' | 'KRW')}>
+                      <option value="JPY">円（JPY）</option>
+                      <option value="USD">ドル（USD）</option>
+                      <option value="KRW">ウォン（KRW）</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>年間数量割引</label>
+                    <button type="button" className={applyAnnualDiscount ? 'btn btn-primary' : 'btn btn-secondary'} onClick={() => setApplyAnnualDiscount((value) => !value)}>
+                      {applyAnnualDiscount ? '適用する（選択中）' : '年間数量割引を適用'}
+                    </button>
                   </div>
                 </div>
                 <div className="inline" style={{ justifyContent: 'space-between', marginTop: 14 }}>
                   <span className="subtle">
-                    税抜合計 {formatCurrency(order.totalAmount, order.currency)} ＋ 消費税10% ＝ 税込請求金額{' '}
-                    {formatCurrency(Math.floor(order.totalAmount * 1.1), order.currency)}
+                    {invoicePreviewQuery.data ? <>換算後：税抜 {formatCurrency(invoicePreviewQuery.data.subtotal, invoicePreviewQuery.data.currency)} ＋ 消費税 {formatCurrency(invoicePreviewQuery.data.tax, invoicePreviewQuery.data.currency)} ＝ <strong>{formatCurrency(invoicePreviewQuery.data.total, invoicePreviewQuery.data.currency)}</strong></> : null}
+                    {invoicePreviewQuery.isError ? <>換算できません。請求日に有効なレートを確認してください。</> : null}
+                    {' '}<Link to="/master?table=exchange_rates">レートマスタを開く ↗</Link>
                   </span>
                   <div className="btn-row">
                     <button
@@ -846,6 +716,13 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                             {formatCurrency(invoice.unpaidAmount, invoice.currency)}
                           </td>
                           <td className="align-right">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => editingInvoiceId === invoice.id ? setEditingInvoiceId(null) : handleStartInvoiceEdit(invoice)}
+                            >
+                              {editingInvoiceId === invoice.id ? '閉じる' : '請求を変更'}
+                            </button>{' '}
                             {invoice.status !== '入金済' ? (
                               <button
                                 type="button"
@@ -871,6 +748,35 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                     </tbody>
                   </table>
                 </div>
+
+                {/* 請求変更フォーム */}
+                {detail.invoices.map((invoice) => {
+                  if (editingInvoiceId !== invoice.id) return null;
+                  const amount = Number(invoiceEditAmount);
+                  return (
+                    <div key={`invoice-edit-${invoice.id}`} className="card-pad order-detail-inline-editor">
+                      <h3 className="section-title">請求 {invoice.invoiceNo} を変更</h3>
+                      <div className="form-grid three">
+                        <div className="field">
+                          <label htmlFor="invoiceEditAmount">請求金額（税込） *</label>
+                          <input id="invoiceEditAmount" type="number" min={1} step={1} value={invoiceEditAmount} onChange={(event) => setInvoiceEditAmount(event.target.value)} />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="invoiceEditDueDate">支払期限</label>
+                          <input id="invoiceEditDueDate" type="date" value={invoiceEditDueDate} onChange={(event) => setInvoiceEditDueDate(event.target.value)} />
+                        </div>
+                        <div className="field">
+                          <label htmlFor="invoiceEditReason">変更理由 *</label>
+                          <input id="invoiceEditReason" value={invoiceEditReason} onChange={(event) => setInvoiceEditReason(event.target.value)} placeholder="変更内容と理由を入力" />
+                        </div>
+                      </div>
+                      <div className="btn-row order-detail-inline-editor-actions">
+                        <button type="button" className="btn btn-secondary btn-sm" disabled={updateInvoiceMutation.isPending} onClick={() => setEditingInvoiceId(null)}>キャンセル</button>
+                        <button type="button" className="btn btn-primary btn-sm" disabled={updateInvoiceMutation.isPending || !Number.isFinite(amount) || amount <= 0 || !invoiceEditReason.trim()} onClick={() => updateInvoiceMutation.mutate({ invoiceId: invoice.id, amount, dueDate: invoiceEditDueDate || null, changeReason: invoiceEditReason.trim() })}>{updateInvoiceMutation.isPending ? '保存中…' : '保存'}</button>
+                      </div>
+                    </div>
+                  );
+                })}
 
                 {/* 入金登録フォーム（選択した請求に対して表示） */}
                 {detail.invoices.map((invoice) => {
@@ -919,12 +825,13 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                         </div>
                         <div className="field">
                           <label htmlFor="detailPaymentMethod">入金方法</label>
-                          <input
+                          <OptionSelect
                             id="detailPaymentMethod"
-                            type="text"
+                            listKey="TransferMethod"
                             value={paymentMethod}
-                            onChange={(e) => setPaymentMethod(e.target.value)}
-                            placeholder="銀行振込 など"
+                            onChange={(value) => setPaymentMethod(value ?? '')}
+                            emptyLabel="入金方法を選択"
+                            required
                           />
                         </div>
                         <div className="field">
@@ -981,6 +888,7 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                             <th style={{ padding: '6px 12px' }} className="align-right">
                               手数料
                             </th>
+                            <th style={{ padding: '6px 12px' }}>操作</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -996,16 +904,177 @@ export function OrderDetailPage({ orderId, embedded = false, onClose }: OrderDet
                               <td style={{ padding: '6px 12px' }} className="align-right">
                                 {p.fee ? formatCurrency(p.fee, p.currency) : '—'}
                               </td>
+                              <td style={{ padding: '6px 12px' }} className="nowrap">
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => editingPayment?.paymentId === p.id ? setEditingPayment(null) : handleStartPaymentEdit(invoice.id, p)}
+                                >
+                                  {editingPayment?.paymentId === p.id ? '閉じる' : '変更'}
+                                </button>{' '}
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-sm"
+                                  onClick={() => {
+                                    const reason = window.prompt('取消理由を入力してください');
+                                    if (reason?.trim()) paymentCancelMutation.mutate({ invoiceId: invoice.id, paymentId: p.id, reason: reason.trim() });
+                                  }}
+                                >
+                                  取消
+                                </button>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
+                      {editingPayment?.invoiceId === invoice.id ? (
+                        <div className="card-pad order-detail-inline-editor payment-change-editor">
+                          <h3 className="section-title">入金情報を変更</h3>
+                          <div className="form-grid three">
+                            <div className="field">
+                              <label htmlFor="paymentEditAmount">入金額 *</label>
+                              <input id="paymentEditAmount" type="number" min={1} step={1} value={editingPayment.paidAmount} onChange={(event) => setEditingPayment({ ...editingPayment, paidAmount: event.target.value })} />
+                            </div>
+                            <div className="field">
+                              <label htmlFor="paymentEditDate">入金日 *</label>
+                              <input id="paymentEditDate" type="date" value={editingPayment.paidDate} onChange={(event) => setEditingPayment({ ...editingPayment, paidDate: event.target.value })} />
+                            </div>
+                            <div className="field">
+                              <label htmlFor="paymentEditMethod">入金方法 *</label>
+                              <OptionSelect id="paymentEditMethod" listKey="TransferMethod" value={editingPayment.method} onChange={(value) => setEditingPayment({ ...editingPayment, method: value ?? '' })} emptyLabel="入金方法を選択" required />
+                            </div>
+                            <div className="field">
+                              <label htmlFor="paymentEditFee">振込手数料</label>
+                              <input id="paymentEditFee" type="number" min={0} step={1} value={editingPayment.fee} onChange={(event) => setEditingPayment({ ...editingPayment, fee: event.target.value })} />
+                            </div>
+                            <div className="field span-2">
+                              <label htmlFor="paymentEditReason">変更理由 *</label>
+                              <input id="paymentEditReason" value={editingPayment.reason} onChange={(event) => setEditingPayment({ ...editingPayment, reason: event.target.value })} placeholder="変更内容と理由を入力" />
+                            </div>
+                          </div>
+                          <div className="btn-row order-detail-inline-editor-actions">
+                            <button type="button" className="btn btn-secondary btn-sm" disabled={paymentCorrectionMutation.isPending} onClick={() => setEditingPayment(null)}>キャンセル</button>
+                            <button
+                              type="button"
+                              className="btn btn-primary btn-sm"
+                              disabled={paymentCorrectionMutation.isPending || Number(editingPayment.paidAmount) <= 0 || !editingPayment.paidDate || !editingPayment.method || !editingPayment.reason.trim()}
+                              onClick={() => paymentCorrectionMutation.mutate({
+                                invoiceId: editingPayment.invoiceId,
+                                paymentId: editingPayment.paymentId,
+                                paidAmount: Number(editingPayment.paidAmount),
+                                paidDate: editingPayment.paidDate,
+                                method: editingPayment.method,
+                                fee: editingPayment.fee === '' ? undefined : Number(editingPayment.fee),
+                                reason: editingPayment.reason.trim(),
+                              })}
+                            >
+                              {paymentCorrectionMutation.isPending ? '保存中…' : '保存'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   );
                 })}
               </div>
             ) : null}
           </section>
+
+          <OrderPurchaseOrdersPanel order={order} purchaseOrders={detail.purchaseOrders} />
+
+          <section className="card">
+            <div className="card-header">
+              <div>
+                <h2 className="card-title">輸入申請・国際輸送</h2>
+                <p className="card-subtitle">書類準備から通関許可までの記録</p>
+              </div>
+              <Link className="btn btn-secondary btn-sm" to={`/imports?orderId=${order.id}`}>
+                輸入申請を確認
+              </Link>
+            </div>
+            {detail.importApplications.length === 0 ? (
+              <div className="empty-state">輸入申請はまだありません</div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>申請番号</th>
+                      <th>発注番号</th>
+                      <th>申請種別</th>
+                      <th>申請日</th>
+                      <th>確認完了日</th>
+                      <th>輸入許可日</th>
+                      <th>状態</th>
+                      <th className="align-right">書類</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detail.importApplications.map((application) => (
+                      <tr key={application.id}>
+                        <td className="mono">{application.applicationNo}</td>
+                        <td className="mono">{application.purchaseOrderNo ?? '—'}</td>
+                        <td>{application.applicationType}</td>
+                        <td className="nowrap">{formatDate(application.appliedDate)}</td>
+                        <td className="nowrap">{formatDate(application.confirmedDate)}</td>
+                        <td className="nowrap">{formatDate(application.importPermitDate)}</td>
+                        <td><StatusPill status={application.status} /></td>
+                        <td className="align-right">{formatNumber(application.documents.length)}件</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <OrderShipmentsPanel
+            order={order}
+            purchaseOrders={detail.purchaseOrders}
+            shipments={detail.shipments}
+          />
+
+          <section className="card card-pad">
+            <h2 className="section-title">経過メモ</h2>
+            {noteError ? <ErrorAlert error={noteError} /> : null}
+            <div className="form-grid" style={{ marginBottom: 16 }}>
+              <div className="field">
+                <label htmlFor="statusNoteDate">日付</label>
+                <input id="statusNoteDate" type="date" value={noteDate} onChange={(e) => setNoteDate(e.target.value)} />
+              </div>
+              <div className="field span-2">
+                <label htmlFor="statusNoteContent">内容</label>
+                <div className="inline" style={{ gap: 8 }}>
+                  <input id="statusNoteContent" type="text" value={noteContent} onChange={(e) => setNoteContent(e.target.value)} placeholder="確認・連絡の経過を入力" style={{ flex: 1 }} />
+                  <button type="button" className="btn btn-primary btn-sm" disabled={addNoteMutation.isPending || !noteContent.trim()} onClick={() => addNoteMutation.mutate()}>
+                    {addNoteMutation.isPending ? '追加中…' : 'メモを追加'}
+                  </button>
+                </div>
+              </div>
+            </div>
+            {(detail.notes ?? []).length === 0 ? (
+              <div className="subtle">経過メモはまだありません</div>
+            ) : (
+              <div className="table-wrap">
+                <table className="data-table">
+                  <thead><tr><th>日付</th><th>内容</th><th /></tr></thead>
+                  <tbody>
+                    {detail.notes.map((n) => (
+                      <tr key={n.id}>
+                        <td className="nowrap">{formatDate(n.notedOn)}</td>
+                        <td>{n.content}</td>
+                        <td className="align-right">
+                          <button type="button" className="btn btn-danger btn-sm" disabled={deleteNoteMutation.isPending} onClick={() => deleteNoteMutation.mutate(n.id)}>削除</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          <OrderHistoryPanel orderId={order.id} />
         </>
       ) : null}
 

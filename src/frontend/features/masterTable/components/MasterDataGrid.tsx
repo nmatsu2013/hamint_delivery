@@ -144,6 +144,9 @@ function renderCell(column: MasterTableColumn, row: MasterTableRow) {
   if (formatted.kind === 'empty') {
     return <span className="master-empty">（空）</span>;
   }
+  if (display) {
+    return <span className="master-cell-ellipsis" title={display}>{display}</span>;
+  }
   return (
     <span className="master-cell-ellipsis" title={formatted.fullText ?? formatted.text}>
       {formatted.text}

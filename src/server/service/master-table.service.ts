@@ -213,6 +213,73 @@ export class MasterTableService {
       throw new InternalError('マスタの登録に失敗しました');
     }
   }
+
+  async importRows(
+    tableName: string,
+    rows: Array<{ id?: string; values: Record<string, unknown> }>,
+    actor: Actor,
+  ): Promise<{ items: MasterTableUpdateResult['item'][]; created: number; updated: number }> {
+    const definition = findMasterTableDefinition(tableName);
+    if (!definition || definition.category !== 'master') throw new TableNotFoundError(tableName);
+    if (rows.length === 0) throw new ValidationError('取込データがありません');
+    try {
+      return await this.uow.run(async (repos) => {
+        const items: MasterTableUpdateResult['item'][] = [];
+        let created = 0;
+        let updated = 0;
+        for (const row of rows) {
+          const normalized: Record<string, unknown> = {};
+          if (row.id) {
+            for (const [name, value] of Object.entries(row.values)) {
+              const column = definition.columns.find((candidate) => candidate.name === name);
+              if (!column?.editable) throw new ValidationError(`更新できない項目です: ${name}`);
+              normalized[name] = normalizeUpdateValue(column, value);
+            }
+            if (Object.keys(normalized).length === 0) throw new ValidationError('更新する項目を指定してください');
+            normalizeSpecialMasterValues(tableName, normalized);
+            const item = await repos.masterTables.updateRow(definition, row.id, normalized);
+            if (!item) throw new NotFoundError(definition.label, row.id);
+            items.push(item);
+            updated += 1;
+          } else {
+            for (const column of definition.columns) {
+              if (!column.editable) continue;
+              const value = row.values[column.name];
+              if (value === undefined) {
+                if (column.required) throw new ValidationError(`${column.label}は必須です`);
+                continue;
+              }
+              normalized[column.name] = normalizeUpdateValue(column, value);
+            }
+            if (Object.keys(normalized).length === 0) throw new ValidationError('登録内容を指定してください');
+            normalizeSpecialMasterValues(tableName, normalized);
+            items.push(await repos.masterTables.createRow(definition, normalized));
+            created += 1;
+          }
+        }
+        return { items, created, updated };
+      }, actor);
+    } catch (error) {
+      if (error instanceof ValidationError || error instanceof NotFoundError) throw error;
+      const code = pgErrorCode(error);
+      if (code === '23505' || code === '23P01') throw new ValidationError('同じコード・名称、または重複する適用期間のデータが既に存在します');
+      if (code === '23503') throw new ValidationError('指定した参照先のデータが存在しません');
+      if (code === '23502' || code === '23514' || code === '22007' || code === '22P02') throw new ValidationError('入力値がデータベースの制約を満たしていません');
+      throw new InternalError('マスタの一括登録に失敗しました');
+    }
+  }
+}
+
+function normalizeSpecialMasterValues(tableName: string, values: Record<string, unknown>): void {
+  if (tableName === 'option_values' && values.list_key !== undefined) {
+    const listKey = String(values.list_key);
+    if (!OPTION_LIST_KEYS.includes(listKey as OptionListKey)) {
+      throw new ValidationError(`選択肢の種類（list_key）が不正です: ${listKey}`);
+    }
+  }
+  if (tableName === 'customer_name_aliases' && values.alias !== undefined) {
+    values.alias_normalized = normalizeName(String(values.alias));
+  }
 }
 
 function normalizeUpdateValue(

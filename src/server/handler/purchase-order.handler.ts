@@ -8,6 +8,7 @@ import {
   InspectAndReceiveSchema,
   UpdatePurchaseOrderManagementSchema,
   UpdatePurchaseOrderSchema,
+  CancelPurchaseOrderSchema,
 } from './dto/request.schemas.js';
 import { ValidationError } from '../domain/errors/domain.error.js';
 
@@ -17,6 +18,11 @@ export function createPurchaseOrderRoutes(services: Services): Hono<AppEnv> {
   routes.get('/', async (c) => {
     const query = parseQuery(c, PurchaseOrderListQuerySchema);
     const result = await services.purchaseOrders.list(query);
+    return c.json(result);
+  });
+
+  routes.get('/by-no/:purchaseOrderNo', async (c) => {
+    const result = await services.purchaseOrders.findByPoNo(c.req.param('purchaseOrderNo'));
     return c.json(result);
   });
 
@@ -31,6 +37,12 @@ export function createPurchaseOrderRoutes(services: Services): Hono<AppEnv> {
     const body = await parseJson(c, UpdatePurchaseOrderManagementSchema);
     const result = await services.purchaseOrders.updateManagement(id, body, c.get('actor'));
     return c.json(result);
+  });
+
+  routes.post('/:id/cancel', async (c) => {
+    const id = requireUuid(c.req.param('id'), '発注');
+    const body = await parseJson(c, CancelPurchaseOrderSchema);
+    return c.json(await services.purchaseOrders.cancel(id, body, c.get('actor')));
   });
 
   routes.patch('/:id', async (c) => {

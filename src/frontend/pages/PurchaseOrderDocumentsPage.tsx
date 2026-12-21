@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { PageHeader } from '../components/elements/PageHeader';
+import { CustomerPicker } from '../components/CustomerPicker';
 import { ErrorAlert, LoadingState } from '../components/elements/StateViews';
 import {
   getPurchaseOrderDocuments,
@@ -13,9 +14,14 @@ export function PurchaseOrderDocumentsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [customerId, setCustomerId] = useState('');
   const documentsQuery = useQuery({
-    queryKey: ['purchase-order-documents', search, status],
-    queryFn: () => getPurchaseOrderDocuments({ search: search.trim() || undefined, status: status || undefined }),
+    queryKey: ['purchase-order-documents', search, status, customerId],
+    queryFn: () => getPurchaseOrderDocuments({
+      search: search.trim() || undefined,
+      status: status || undefined,
+      customerId: customerId || undefined,
+    }),
   });
   const statusMutation = useMutation({
     mutationFn: ({ id, nextStatus }: { id: string; nextStatus: '下書き' | '確定' }) =>
@@ -40,6 +46,10 @@ export function PurchaseOrderDocumentsPage() {
             <p className="card-subtitle">{formatNumber(documentsQuery.data?.total ?? 0)}件</p>
           </div>
           <div className="purchase-document-filters">
+            <div className="field purchase-document-customer-filter">
+              <span>顧客</span>
+              <CustomerPicker value={customerId} onChange={setCustomerId} emptyLabel="すべての顧客" compact allowClear />
+            </div>
             <label className="field">
               <span>検索</span>
               <input type="search" value={search} placeholder="発注書番号・宛先を検索" onChange={(event) => setSearch(event.target.value)} />
@@ -60,14 +70,24 @@ export function PurchaseOrderDocumentsPage() {
         {documentsQuery.data && documentsQuery.data.items.length > 0 ? (
           <div className="table-wrap">
             <table className="data-table purchase-document-table">
+              <colgroup>
+                <col className="purchase-document-col-number" />
+                <col className="purchase-document-col-date" />
+                <col className="purchase-document-col-supplier" />
+                <col className="purchase-document-col-recipient" />
+                <col className="purchase-document-col-lines" />
+                <col className="purchase-document-col-amount" />
+                <col className="purchase-document-col-status" />
+                <col className="purchase-document-col-actions" />
+              </colgroup>
               <thead><tr><th>発注書番号</th><th>発注日</th><th>宛先</th><th>納品先</th><th>明細</th><th className="align-right">発注金額</th><th>状態</th><th aria-label="操作" /></tr></thead>
               <tbody>
                 {documentsQuery.data.items.map((document) => (
                   <tr key={document.id}>
-                    <td className="mono">{document.documentNo}</td>
+                    <td className="mono purchase-document-ellipsis" title={document.documentNo}>{document.documentNo}</td>
                     <td className="nowrap">{formatDate(document.orderDate)}</td>
-                    <td><strong>{document.supplierName}</strong></td>
-                    <td>{document.recipientCompany || '—'}</td>
+                    <td className="purchase-document-ellipsis" title={document.supplierName}><strong>{document.supplierName}</strong></td>
+                    <td className="purchase-document-ellipsis" title={document.recipientCompany || '—'}>{document.recipientCompany || '—'}</td>
                     <td className="nowrap">{formatNumber(document.lineCount)}品</td>
                     <td className="align-right amount">{formatCurrency(document.totalAmount, document.currency)}</td>
                     <td><span className={`purchase-document-status ${document.status === '確定' ? 'is-final' : ''}`}>{document.status}</span></td>

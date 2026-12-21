@@ -16,8 +16,15 @@ import { currentDateString, formatDateWithWeekday } from '../lib/format';
 import { downloadCsv, required, type CsvRow } from '../lib/csv';
 
 const PAGE_SIZE = 50;
+const ORDER_CSV_HEADERS = ['インポートキー','受付番号','顧客ID','配送先ID','顧客希望','受注備考','営業担当','受注方法','取引区分','請求備考','製品ID','数量','注文単位','本数','製品備考'] as const;
+const ORDER_CSV_ALIASES: Record<string,string> = {
+  インポートキー:'import_key',受付番号:'reception_no',顧客ID:'customer_id',配送先ID:'ship_to_id',
+  顧客希望:'customer_request_note',受注備考:'note',営業担当:'sales_rep',受注方法:'order_channel',
+  取引区分:'deal_type',請求備考:'billing_note',製品ID:'product_id',数量:'quantity',注文単位:'order_unit',
+  本数:'piece_qty',製品備考:'product_note',
+};
 const EMPTY_FILTERS: OrderFilters = {
-  customer: '',
+  customerId: '',
   status: '',
   orderDateFrom: '',
   orderDateTo: '',
@@ -53,7 +60,7 @@ export function OrdersListPage() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      setFilters({ ...filterInputs, customer: filterInputs.customer.trim() });
+      setFilters({ ...filterInputs });
       setOffset(0);
     }, 300);
     return () => window.clearTimeout(timer);
@@ -97,10 +104,24 @@ export function OrdersListPage() {
   const exportCsv = async () => {
     const exportItems=(await getSalesOrders({...filters,search:search||undefined,limit:200,offset:0})).items;
     const details=await Promise.all(exportItems.map(item=>getSalesOrderDetail(item.id)));
-    const rows=details.flatMap(({order})=>order.lines.map(line=>({import_key:order.orderNo,customer_id:order.customerId,ship_to_id:order.shipToId,requested_date:order.requestedDate??'',note:order.note??'',sales_rep:order.salesRep??'',order_channel:order.orderChannel??'',deal_type:order.dealType??'',billing_note:order.billingNote??'',product_id:line.productId,quantity:line.quantity,order_unit:line.orderUnit??'',piece_qty:line.pieceQty??'',product_note:line.productNote??''})));
-    downloadCsv(`sales-orders-${currentDateString()}.csv`,['import_key','customer_id','ship_to_id','requested_date','note','sales_rep','order_channel','deal_type','billing_note','product_id','quantity','order_unit','piece_qty','product_note'],rows);
+    const rows=details.flatMap(({order,notes})=>order.lines.map(line=>({import_key:order.orderNo,reception_no:order.receptionNo??order.receptionNo??'',customer_id:order.customerId,ship_to_id:order.shipToId,customer_request_note:notes.find((note)=>!note.content.startsWith('[移行]'))?.content??'',note:order.note??'',sales_rep:order.salesRep??'',order_channel:order.orderChannel??'',deal_type:order.dealType??'',billing_note:order.billingNote??'',product_id:line.productId,quantity:line.quantity,order_unit:line.orderUnit??'',piece_qty:line.pieceQty??'',product_note:line.productNote??''})));
+    const localizedRows=rows.map(row=>Object.fromEntries(Object.entries(ORDER_CSV_ALIASES).map(([label,key])=>[label,row[key as keyof typeof row]??''])));
+    downloadCsv(`sales-orders-${currentDateString()}.csv`,[...ORDER_CSV_HEADERS],localizedRows);
   };
-  const importCsv=async(rows:CsvRow[])=>{const groups=new Map<string,CsvRow[]>();rows.forEach((row,index)=>{const key=required(row,'import_key',index+2);groups.set(key,[...(groups.get(key)??[]),row])});for(const groupRows of groups.values()){const first=groupRows[0];await createSalesOrder({customerId:required(first,'customer_id',2),shipToId:required(first,'ship_to_id',2),requestedDate:first.requested_date||undefined,note:first.note||undefined,salesRep:first.sales_rep||null,orderChannel:first.order_channel||null,dealType:first.deal_type||null,billingNote:first.billing_note||null,lines:groupRows.map((row,index)=>({productId:required(row,'product_id',index+2),quantity:Number(required(row,'quantity',index+2)),orderUnit:row.order_unit||null,pieceQty:row.piece_qty?Number(row.piece_qty):null,productNote:row.product_note||null}))})}await queryClient.invalidateQueries({queryKey:['sales-orders']});await queryClient.invalidateQueries({queryKey:['dashboard-kpis']})};
+  const importCsv=async(sourceRows:CsvRow[])=>{
+    const rows=sourceRows.map(source=>{
+      const normalized={...source};
+      for(const[label,key]of Object.entries(ORDER_CSV_ALIASES)){
+        if(normalized[key]===undefined&&source[label]!==undefined) normalized[key]=source[label];
+      }
+      return normalized;
+    });
+    const groups=new Map<string,CsvRow[]>();
+    rows.forEach((row,index)=>{const key=required(row,'import_key',index+2);if(row.requested_date!==undefined)throw new Error(`${index+2}行目: requested_date列は廃止されました。customer_request_note列を使用してください。`);groups.set(key,[...(groups.get(key)??[]),row])});
+    for(const groupRows of groups.values()){const first=groupRows[0];await createSalesOrder({customerId:required(first,'customer_id',2),shipToId:required(first,'ship_to_id',2),customerRequestNote:first.customer_request_note||undefined,note:first.note||undefined,salesRep:first.sales_rep||null,orderChannel:first.order_channel||null,dealType:first.deal_type||null,billingNote:first.billing_note||null,lines:groupRows.map((row,index)=>({productId:required(row,'product_id',index+2),quantity:Number(required(row,'quantity',index+2)),orderUnit:row.order_unit||null,pieceQty:row.piece_qty?Number(row.piece_qty):null,productNote:row.product_note||null}))})}
+    await queryClient.invalidateQueries({queryKey:['sales-orders']});
+    await queryClient.invalidateQueries({queryKey:['dashboard-kpis']});
+  };
 
   return (
     <div>

@@ -8,6 +8,7 @@ import type {
 export interface PurchaseOrderDocumentListParams {
   search?: string;
   status?: '下書き' | '確定';
+  customerId?: string;
   limit: number;
   offset: number;
 }

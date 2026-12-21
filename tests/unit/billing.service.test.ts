@@ -101,8 +101,65 @@ describe('BillingService', () => {
 
     expect(savedLines).toHaveLength(1);
     expect(savedLines[0]?.salesOrderLineId).toBe('line-1');
-    expect(result.dueDate).toBeNull();
+    expect(result.dueDate).toBe('2026-12-11');
     expect(result.amount).toBe(1100);
+  });
+
+  it('請求通貨JPYを指定すると有効な為替レートで明細と税込額を換算する', async () => {
+    let savedInvoice: InvoiceEntity | null = null;
+    let savedLines: InvoiceLineEntity[] = [];
+    const order = makeOrder([makeOrderLine('line-1', '受付')]);
+    order.currency = 'USD';
+    order.lines[0].currency = 'USD';
+    const repos = {
+      salesOrders: { findById: vi.fn().mockResolvedValue(order) },
+      customers: { findById: vi.fn().mockResolvedValue(makeCustomer('per_order')) },
+      exchangeRates: { findRate: vi.fn().mockResolvedValue(150) },
+      invoices: {
+        findBySalesOrderId: vi.fn().mockResolvedValue([]),
+        generateInvoiceNo: vi.fn().mockResolvedValue('inv261127-02'),
+        save: vi.fn(async (inv: InvoiceEntity, lines: InvoiceLineEntity[]) => {
+          savedInvoice = inv;
+          savedLines = lines;
+        }),
+        findById: vi.fn(async () => savedInvoice),
+      },
+    } as unknown as RepositoryContext;
+
+    const service = new BillingService({ repos, run: async (work) => work(repos) });
+    const result = await service.createInvoice({
+      salesOrderId: 'order-1',
+      invoiceDate: '2026-11-27',
+      currency: 'JPY',
+    }, actor);
+
+    expect(repos.exchangeRates?.findRate).toHaveBeenCalledWith('USD', 'JPY', '2026-11-27');
+    expect(savedLines[0]).toMatchObject({
+      sourceAmount: 1000,
+      sourceCurrency: 'USD',
+      exchangeRate: 150,
+      amount: 150000,
+      currency: 'JPY',
+    });
+    expect(result.amount).toBe(165000);
+    expect(result.currency).toBe('JPY');
+  });
+
+  it('請求作成前に選択通貨で税抜・税・税込合計をプレビューできる', async () => {
+    const order = makeOrder([makeOrderLine('line-1', '受付')]);
+    order.currency = 'KRW';
+    order.lines[0].currency = 'KRW';
+    const repos = {
+      salesOrders: { findById: vi.fn().mockResolvedValue(order) },
+      exchangeRates: { findRate: vi.fn().mockResolvedValue(0.11) },
+    } as unknown as RepositoryContext;
+    const service = new BillingService({ repos, run: async (work) => work(repos) });
+
+    await expect(service.previewInvoice({
+      salesOrderId: order.id,
+      invoiceDate: '2026-11-27',
+      currency: 'JPY',
+    })).resolves.toMatchObject({ subtotal: 110, tax: 11, total: 121, currency: 'JPY' });
   });
 
   it('月締め顧客は前請求（createInvoice）でエラーになる', async () => {

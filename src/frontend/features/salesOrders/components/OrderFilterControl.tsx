@@ -1,8 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
-import { getCustomers } from '../../master/api/masterApi';
+import { CustomerPicker } from '../../../components/CustomerPicker';
 
 export interface OrderFilters {
-  customer: string;
+  customerId: string;
   status: string;
   orderDateFrom: string;
   orderDateTo: string;
@@ -27,32 +26,19 @@ interface Props {
 
 export function OrderFilterControl({ values, onChange, onClear }: Props) {
   const hasFilter = Object.values(values).some(Boolean);
-  const customersQuery = useQuery({
-    queryKey: ['customers', 'order-filter'],
-    queryFn: getCustomers,
-    staleTime: 5 * 60_000,
-  });
 
   return (
     <div className="order-filter-control" aria-label="受注一覧の絞り込み">
-      <label className="order-filter-item order-filter-customer">
+      <div className="order-filter-item order-filter-customer standard-customer-filter">
         <span>顧客</span>
-        <input
-          type="search"
-          list="order-customer-options"
-          value={values.customer}
-          onChange={(event) => onChange('customer', event.target.value)}
-          placeholder="顧客名を検索"
-          autoComplete="off"
+        <CustomerPicker
+          value={values.customerId}
+          onChange={(id) => onChange('customerId', id)}
+          emptyLabel="すべての顧客"
+          compact
+          allowClear
         />
-        <datalist id="order-customer-options">
-          {(customersQuery.data?.items ?? []).map((customer) => (
-            <option key={customer.id} value={customer.clinicName}>
-              {customer.customerCode}
-            </option>
-          ))}
-        </datalist>
-      </label>
+      </div>
 
       <label className="order-filter-item order-filter-status">
         <span>状態</span>

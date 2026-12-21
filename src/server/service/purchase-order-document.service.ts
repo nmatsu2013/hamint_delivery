@@ -13,6 +13,7 @@ import { ensureFound } from './service-support.js';
 export interface PurchaseOrderDocumentListQuery {
   search?: string;
   status?: '下書き' | '確定';
+  customerId?: string;
   limit?: number;
   offset?: number;
 }
@@ -84,6 +85,7 @@ export class PurchaseOrderDocumentService {
     const result = await this.uow.repos.purchaseOrderDocuments.list({
       search: query.search?.trim() || undefined,
       status: query.status,
+      customerId: query.customerId,
       limit,
       offset,
     });

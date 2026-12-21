@@ -5,7 +5,13 @@ import type { AiOrderDraft, AiOrderStatus } from '../../../../shared/ai-order.ty
 import { ErrorAlert } from '../../../components/elements/StateViews';
 import { createSalesOrderIdempotent } from '../../salesOrders/api/salesOrdersApi';
 import type { CreateSalesOrderPayload } from '../../../types/api';
-import { completeAiOrder } from '../api/aiOrderApi';
+import {
+  completeAiOrder,
+  createAiOrderSession,
+  deleteAiOrderAttachment,
+  uploadAiOrderAttachment,
+  type OrderDocumentAttachment,
+} from '../api/aiOrderApi';
 import { useAiOrderAgent } from '../hooks/useAiOrderAgent';
 import { useAiOrderHandoffStore, useAiOrderStore } from '../store/aiOrderStore';
 import { AiChatMessage } from './AiChatMessage';
@@ -26,13 +32,14 @@ const STATUS_LABEL: Record<AiOrderStatus, string> = {
 const EXAMPLE_PROMPTS = [
   'ルラ美容クリニックの渋谷本院へFiora thread Cog 360を50箱、MAIL受注で登録して',
   'みなと皮膚科の既定配送先にAce needle 34G 2mmを200個',
-  '希望納期12月20日、備考は午前着',
+  'ルラ美容クリニックへ商品コードABC-001を10箱、FAX受注で登録して',
 ];
 
 const PURCHASE_DOCUMENT_EXAMPLE_PROMPTS = [
-  '発注番号 po261211-02 の内容を左の発注書に反映して',
-  'この発注の仕入先・発注日・納期・通貨・全明細を発注書へ入力して',
+  '発注番号 po261211-02 の内容を発注書に反映して',
 ];
+
+const aiSafetyImageUrl = new URL('../../../../../help/ai_allow.png', import.meta.url).href;
 
 interface AiOrderPanelProps {
   onClose: () => void;
@@ -48,11 +55,17 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
     useAiOrderStore();
   const [input, setInput] = useState('');
   const [confirmRestart, setConfirmRestart] = useState(false);
+  const [safetyOpen, setSafetyOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [registerError, setRegisterError] = useState<unknown>(null);
+  const [attachments, setAttachments] = useState<OrderDocumentAttachment[]>([]);
+  const [attachmentProcessing, setAttachmentProcessing] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const panelRef = useRef<HTMLElement>(null);
-  const busy = activeRequestId !== null;
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const busy = activeRequestId !== null || attachmentProcessing;
   const isPurchaseDocumentPage = location.pathname.startsWith('/purchase-documents/');
   const examplePrompts = isPurchaseDocumentPage
     ? PURCHASE_DOCUMENT_EXAMPLE_PROMPTS
@@ -65,6 +78,10 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
   useEffect(() => {
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
+      if (safetyOpen) {
+        setSafetyOpen(false);
+        return;
+      }
       if (busy) {
         void abort().finally(onClose);
       } else {
@@ -73,7 +90,7 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
     };
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
-  }, [abort, busy, onClose]);
+  }, [abort, busy, onClose, safetyOpen]);
 
   const handleClose = () => {
     if (busy) {
@@ -136,6 +153,66 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
     }
   };
 
+  const ensureSession = async (): Promise<string> => {
+    const current = useAiOrderStore.getState().sessionId;
+    if (current) return current;
+    const snapshot = await createAiOrderSession();
+    useAiOrderStore.getState().hydrate(snapshot);
+    return snapshot.sessionId;
+  };
+
+  const handleFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList);
+    if (files.length === 0) return;
+    setAttachmentError(null);
+    if (attachments.length + files.length > 5) {
+      setAttachmentError('1回の会話に添付できるファイルは5件までです。');
+      return;
+    }
+    setAttachmentProcessing(true);
+    try {
+      const currentSessionId = await ensureSession();
+      const extractionMessages: string[] = [];
+      for (const file of files) {
+        const attachment = await uploadAiOrderAttachment(currentSessionId, file);
+        setAttachments((prev) => [...prev, attachment]);
+        const text = attachment.extraction?.text?.trim();
+        const warnings = attachment.extraction?.warnings ?? [];
+        if (attachment.status === 'failed' || attachment.error) {
+          setAttachmentError(`${file.name}: ${attachment.error ?? '読み取りに失敗しました'}`);
+          continue;
+        }
+        extractionMessages.push(
+          [
+            `注文書からの抽出結果（${file.name}）`,
+            text || '（文字を抽出できませんでした）',
+            warnings.length > 0 ? `警告：${warnings.join(' / ')}` : '',
+            'この内容から受注下書きを作成してください。読み取れない項目は推測せず確認してください。',
+          ].filter(Boolean).join('\n'),
+        );
+      }
+      if (extractionMessages.length > 0) {
+        await sendMessage(extractionMessages.join('\n\n'));
+      }
+    } catch (caught) {
+      setAttachmentError(caught instanceof Error ? caught.message : 'ファイルの読み取りに失敗しました');
+    } finally {
+      setAttachmentProcessing(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const removeAttachment = async (attachment: OrderDocumentAttachment) => {
+    const current = useAiOrderStore.getState().sessionId;
+    if (!current) return;
+    try {
+      await deleteAiOrderAttachment(current, attachment.id);
+      setAttachments((prev) => prev.filter((item) => item.id !== attachment.id));
+    } catch (caught) {
+      setAttachmentError(caught instanceof Error ? caught.message : '添付ファイルを削除できません');
+    }
+  };
+
   const handleTabTrap = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Tab' || window.innerWidth > 720) return;
     const container = panelRef.current;
@@ -174,11 +251,23 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
         onKeyDown={handleTabTrap}
       >
         <header className="ai-order-header">
-          <div className="ai-order-title">
-            <h2>AIにお願いする</h2>
-            <span className={`ai-order-status ai-order-status-${status}`}>
-              {STATUS_LABEL[status]}
-            </span>
+          <div className="ai-order-title-group">
+            <div className="ai-order-title">
+              <h2>AIにお願いする</h2>
+              <span className={`ai-order-status ai-order-status-${status}`}>
+                {STATUS_LABEL[status]}
+              </span>
+            </div>
+            <button
+              type="button"
+              className="ai-order-safety-link"
+              aria-haspopup="dialog"
+              aria-expanded={safetyOpen}
+              aria-controls="ai-order-safety-dialog"
+              onClick={() => setSafetyOpen(true)}
+            >
+              AIにおける安全確保
+            </button>
           </div>
           <div className="ai-order-header-actions">
             <button
@@ -200,6 +289,45 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
           </div>
         </header>
 
+        {safetyOpen ? (
+          <div
+            className="ai-order-safety-backdrop"
+            role="presentation"
+            onMouseDown={(event) => {
+              if (event.target === event.currentTarget) setSafetyOpen(false);
+            }}
+          >
+            <section
+              id="ai-order-safety-dialog"
+              className="ai-order-safety-dialog"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="ai-order-safety-title"
+            >
+              <header className="ai-order-safety-header">
+                <div>
+                  <span>AI SAFETY</span>
+                  <h2 id="ai-order-safety-title">AIにおける安全確保</h2>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  aria-label="安全確保の説明を閉じる"
+                  onClick={() => setSafetyOpen(false)}
+                >
+                  閉じる
+                </button>
+              </header>
+              <div className="ai-order-safety-body">
+                <img
+                  src={aiSafetyImageUrl}
+                  alt="ブラウザから外部AIへ送るのは入力文のみで、住所・単価・商品情報は業務DBとブラウザの間だけで照合され、外部AIと業務DBは直接接続されない仕組み"
+                />
+              </div>
+            </section>
+          </div>
+        ) : null}
+
         {confirmRestart ? (
           <div className="ai-order-confirm" role="alertdialog" aria-label="新しい会話の確認">
             <p>未登録の下書きがあります。破棄して新しい会話を開始しますか？</p>
@@ -210,6 +338,8 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
                 onClick={() => {
                   setConfirmRestart(false);
                   setInput('');
+                  setAttachments([]);
+                  setAttachmentError(null);
                   restart();
                 }}
               >
@@ -231,7 +361,7 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
             <div className="ai-order-empty">
               <p>
                 {isPurchaseDocumentPage
-                  ? '発注番号を指定すると、左側の発注書へ内容を反映できます。'
+                  ? '発注番号を入力すると、仕入先・発注日・納期・通貨・商品明細・納品先を左側の発注書へ反映できます。'
                   : '自然言語で受注内容を入力してください。'}
               </p>
               <ul>
@@ -250,7 +380,9 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
                   </li>
                 ))}
               </ul>
-              <p className="ai-order-privacy">患者情報は入力しないでください。</p>
+              <p className="ai-order-privacy">
+                入力文は外部AIへ送信されます。住所・電話・メール・患者/医師・支払・備考・添付ファイルは入力しないでください。業務DBから取得した発注内容はAIへ送信せず、この画面内だけで反映します。
+              </p>
             </div>
           ) : null}
           {messages.map((message) => (
@@ -296,6 +428,67 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
             </div>
           ) : null}
           {registerError ? <ErrorAlert error={registerError} /> : null}
+          {attachmentError ? <div className="ai-order-error" role="alert">{attachmentError}</div> : null}
+          {false && !isPurchaseDocumentPage ? (
+            <div
+              className="ai-order-dropzone"
+              style={{
+                border: `1.5px dashed ${dragOver ? '#2563eb' : '#94a3b8'}`,
+                borderRadius: 8,
+                padding: 10,
+                marginBottom: 8,
+                background: dragOver ? '#eff6ff' : '#f8fafc',
+                fontSize: 12,
+              }}
+              onDragOver={(event) => { event.preventDefault(); setDragOver(true); }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragOver(false);
+                if (!busy) void handleFiles(event.dataTransfer.files);
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span>注文書ファイル（PDF・JPEG・PNG・WebP、10MB以下・最大5件）をドロップ</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={busy || status === 'completed'}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  ファイルを選択
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="application/pdf,image/jpeg,image/png,image/webp"
+                  multiple
+                  style={{ display: 'none' }}
+                  onChange={(event) => {
+                    if (event.target.files) void handleFiles(event.target.files);
+                  }}
+                />
+              </div>
+              <div className="ai-order-privacy" style={{ marginTop: 4 }}>
+                患者情報を含む書類は登録しないでください。原本と抽出結果は処理完了または24時間後に削除され、業務DBへ保存しません。
+              </div>
+              {attachmentProcessing ? <div role="status">読み取り中…</div> : null}
+              {attachments.length > 0 ? (
+                <ul style={{ listStyle: 'none', padding: 0, margin: '6px 0 0' }}>
+                  {attachments.map((attachment) => (
+                    <li key={attachment.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '2px 0' }}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {attachment.fileName}（{Math.ceil(attachment.size / 1024)}KB・
+                        {attachment.status === 'extracted' ? '読み取り済' : attachment.status === 'failed' ? '失敗' : '処理中'}）
+                        {attachment.extraction?.warnings?.length ? ` ⚠ ${attachment.extraction.warnings.join(' / ')}` : ''}
+                      </span>
+                      <button type="button" className="btn btn-danger btn-sm" disabled={busy} onClick={() => void removeAttachment(attachment)}>削除</button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
           <label className="ai-order-input-label" htmlFor="ai-order-input">
             {isPurchaseDocumentPage ? '発注書への反映内容を入力' : '受注内容を入力'}
           </label>
@@ -309,7 +502,7 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
               status === 'completed'
                 ? '登録が完了しました。新しい会話を開始してください。'
                 : isPurchaseDocumentPage
-                  ? '例：発注番号 po261211-02 の内容を左の発注書に反映して'
+                  ? '例：発注番号 po261211-02 の内容を発注書に反映して'
                   : '例：ルラ美容クリニックの渋谷本院へFiora thread Cog 360を50箱、MAIL受注で登録して'
             }
             onChange={(event) => setInput(event.target.value)}
@@ -330,7 +523,7 @@ export function AiOrderPanel({ onClose }: AiOrderPanelProps) {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                disabled={!input.trim() || status === 'completed'}
+                disabled={!input.trim() || status === 'completed' || attachmentProcessing}
                 onClick={submit}
               >
                 送信
@@ -348,7 +541,7 @@ function toCreatePayload(draft: AiOrderDraft): CreateSalesOrderPayload {
   return {
     customerId: draft.customerId,
     shipToId: draft.shipToId,
-    requestedDate: draft.requestedDate,
+    customerRequestNote: draft.customerRequestNote,
     note: draft.note,
     salesRep: draft.salesRep ?? null,
     orderChannel: draft.orderChannel,

@@ -146,11 +146,23 @@ function draft(overrides: Partial<AiOrderDraft> = {}): AiOrderDraft {
   };
 }
 
+function prepareCall(id = 'call_1') {
+  return {
+    id,
+    name: 'prepareOrderDraft',
+    args: {
+      customerKeyword: 'さくら',
+      orderChannel: 'MAIL',
+      lines: [{ productKeyword: 'P001', quantity: 50 }],
+    },
+  };
+}
+
 describe('AiOrderService', () => {
   it('B-01 新規入力で日次カウントを1回進め、DeepSeekを1回呼ぶ', async () => {
     const client = fakeClient({
       text: '顧客を検索します。',
-      calls: [{ id: 'call_1', name: 'searchCustomers', args: { keyword: 'さくら' } }],
+      calls: [prepareCall()],
     });
     const sessions = new InMemoryAiSessionRepository();
     const service = createService(client, sessions);
@@ -160,9 +172,9 @@ describe('AiOrderService', () => {
     expect(sessions.beginInputCalls).toBe(1);
     expect(client.nextTurn).toHaveBeenCalledTimes(1);
     expect(response.calls).toHaveLength(1);
-    expect(response.calls[0]?.name).toBe('searchCustomers');
-    expect(response.done).toBe(false);
-    expect(response.status).toBe('running');
+    expect(response.calls[0]?.name).toBe('prepareOrderDraft');
+    expect(response.done).toBe(true);
+    expect(response.status).toBe('awaiting_approval');
     expect(sessions.events.get(REQUEST_ID)?.status).toBe('completed');
     expect(sessions.sessions.size).toBe(1);
   });
@@ -172,7 +184,7 @@ describe('AiOrderService', () => {
     const service = createService(
       fakeClient({
         text: "I'll check the purchase order data first.",
-        calls: [{ id: 'call_1', name: 'inspectBusinessSchema', args: {} }],
+        calls: [prepareCall()],
       }),
       sessions,
     );
@@ -182,16 +194,48 @@ describe('AiOrderService', () => {
       input: '発注番号 po261211-02 を確認して',
     });
 
-    expect(response.message).toBe('発注データを確認します。');
+    expect(response.message).toBe('端末内で受注内容を照合します。');
     expect(sessions.sessions.get(response.sessionId)?.messages.at(-1)?.content).toBe(
-      '発注データを確認します。',
+      '端末内で受注内容を照合します。',
     );
+  });
+
+  it('発注番号だけで発注書反映を要求し、端末内反映後は承認待ちにする', async () => {
+    const sessions = new InMemoryAiSessionRepository();
+    const service = createService(
+      fakeClient({
+        text: "I'll apply the purchase order to the document.",
+        calls: [{
+          id: 'po_call_1',
+          name: 'preparePurchaseOrderDocumentDraft',
+          args: { purchaseOrderNo: 'po261211-02' },
+        }],
+      }),
+      sessions,
+    );
+
+    const response = await service.next(actor, {
+      requestId: REQUEST_ID,
+      input: '発注番号 po261211-02 の内容を発注書に反映して',
+    });
+    expect(response.status).toBe('awaiting_approval');
+    expect(response.done).toBe(true);
+    expect(response.message).toBe('端末内で発注データを照合し、発注書へ反映します。');
+
+    const snapshot = await service.recordResults(actor, {
+      requestId: REQUEST_ID,
+      sessionId: response.sessionId,
+      revision: response.revision,
+      results: [{ toolCallId: 'po_call_1', ok: true, data: { applied: true } }],
+    });
+    expect(snapshot.status).toBe('awaiting_approval');
+    expect(snapshot.messages.at(-1)?.content).toContain('発注書へ反映しました');
   });
 
   it('B-02 同じrequestIdの再送は日次カウントもDeepSeek呼び出しも増やさない', async () => {
     const client = fakeClient({
       text: null,
-      calls: [{ id: 'call_1', name: 'searchCustomers', args: { keyword: 'さくら' } }],
+      calls: [prepareCall()],
     });
     const sessions = new InMemoryAiSessionRepository();
     const service = createService(client, sessions);
@@ -233,7 +277,15 @@ describe('AiOrderService', () => {
       stepCount: 1,
       messages: [],
       pendingToolCalls: [
-        { id: 'call_1', name: 'searchCustomers', args: { keyword: 'x' } } as ToolCall,
+        {
+          id: 'call_1',
+          name: 'prepareOrderDraft',
+          args: {
+            customerKeyword: 'x',
+            orderChannel: 'その他',
+            lines: [{ productKeyword: 'y', quantity: 1 }],
+          },
+        } as ToolCall,
       ],
       observedIds: { customerIds: [], addressIds: [], productIds: [] },
       draft: null,
@@ -257,8 +309,8 @@ describe('AiOrderService', () => {
 
   it('B-06 古いrevisionでの更新は409相当のエラーにする', async () => {
     const client = fakeClient(
-      { text: null, calls: [{ id: 'call_1', name: 'searchCustomers', args: { keyword: 'a' } }] },
-      { text: null, calls: [{ id: 'call_2', name: 'searchProducts', args: { keyword: 'b' } }] },
+      { text: null, calls: [prepareCall()] },
+      { text: null, calls: [prepareCall('call_2')] },
     );
     const sessions = new InMemoryAiSessionRepository();
     const service = createService(client, sessions);
@@ -288,7 +340,7 @@ describe('AiOrderService', () => {
   it('B-08 不正なTool引数は502相当のエラーにする', async () => {
     const client = fakeClient({
       text: null,
-      calls: [{ id: 'c1', name: 'searchCustomers', args: { keyword: '' } }],
+      calls: [{ id: 'c1', name: 'prepareOrderDraft', args: { customerKeyword: '' } }],
     });
     const service = createService(client, new InMemoryAiSessionRepository());
 
@@ -302,7 +354,7 @@ describe('AiOrderService', () => {
       text: null,
       calls: [
         { id: 'c1', name: 'askUser', args: { question: 'どちらですか？' } },
-        { id: 'c2', name: 'searchProducts', args: { keyword: '糸' } },
+        prepareCall('c2'),
       ],
     });
     const service = createService(client, new InMemoryAiSessionRepository());
@@ -312,43 +364,13 @@ describe('AiOrderService', () => {
     ).rejects.toMatchObject({ code: 'AI_UPSTREAM_ERROR' });
   });
 
-  it('B-10 検索結果に存在しないIDの下書きは400相当で拒否する', async () => {
-    const client = fakeClient(
-      {
-        text: null,
-        calls: [
-          { id: 'c1', name: 'searchCustomers', args: { keyword: 'さくら' } },
-          { id: 'c2', name: 'getCustomerAddresses', args: { customerId: CUSTOMER_ID } },
-          { id: 'c3', name: 'searchProducts', args: { keyword: 'Fiora' } },
-        ],
-      },
-      {
-        text: null,
-        calls: [
-          {
-            id: 'c4',
-            name: 'fillOrderForm',
-            args: draft({ customerId: '99999999-9999-4999-8999-999999999999' }),
-          },
-        ],
-      },
+  it('B-10 汎用DB照会Toolは許可しない', async () => {
+    const service = createService(
+      fakeClient({ text: null, calls: [{ id: 'c1', name: 'queryBusinessDatabase', args: { sql: 'select * from customers' } }] }),
+      new InMemoryAiSessionRepository(),
     );
-    const sessions = new InMemoryAiSessionRepository();
-    const service = createService(client, sessions);
-    const first = await service.next(actor, { requestId: REQUEST_ID, input: '受注' });
-
-    await expect(
-      service.next(actor, {
-        requestId: REQUEST_ID,
-        sessionId: first.sessionId,
-        revision: first.revision,
-        results: [
-          { toolCallId: 'c1', ok: true, data: { items: [{ id: CUSTOMER_ID }] } },
-          { toolCallId: 'c2', ok: true, data: { items: [{ id: ADDRESS_ID }] } },
-          { toolCallId: 'c3', ok: true, data: { items: [{ id: PRODUCT_ID }] } },
-        ],
-      }),
-    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    await expect(service.next(actor, { requestId: REQUEST_ID, input: '顧客一覧を見せて' }))
+      .rejects.toMatchObject({ code: 'AI_UPSTREAM_ERROR' });
   });
 
   it('B-11 DeepSeekのタイムアウトは504相当にし、セッションを壊さない', async () => {
@@ -363,110 +385,37 @@ describe('AiOrderService', () => {
     expect(sessions.events.get(REQUEST_ID)?.status).toBe('failed');
   });
 
-  it('確定した下書きを/resultsで保存し、承認待ちにする', async () => {
-    const client = fakeClient(
-      {
-        text: null,
-        calls: [
-          { id: 'c1', name: 'searchCustomers', args: { keyword: 'さくら' } },
-          { id: 'c2', name: 'getCustomerAddresses', args: { customerId: CUSTOMER_ID } },
-          { id: 'c3', name: 'searchProducts', args: { keyword: 'Fiora' } },
-        ],
-      },
-      { text: '下書きを作成しました。', calls: [{ id: 'c4', name: 'fillOrderForm', args: draft() }] },
-    );
+  it('端末内で下書きを照合した結果は本文を保存せず、承認待ちにする', async () => {
+    const client = fakeClient({ text: '下書きを照合します。', calls: [prepareCall('c1')] });
     const sessions = new InMemoryAiSessionRepository();
     const service = createService(client, sessions);
     const first = await service.next(actor, { requestId: REQUEST_ID, input: '受注' });
-    const second = await service.next(actor, {
+    const snapshot = await service.recordResults(actor, {
       requestId: REQUEST_ID,
       sessionId: first.sessionId,
       revision: first.revision,
-      results: [
-        { toolCallId: 'c1', ok: true, data: { items: [{ id: CUSTOMER_ID }] } },
-        { toolCallId: 'c2', ok: true, data: { items: [{ id: ADDRESS_ID }] } },
-        { toolCallId: 'c3', ok: true, data: { items: [{ id: PRODUCT_ID }] } },
-      ],
-    });
-
-    expect(second.status).toBe('awaiting_approval');
-    expect(second.done).toBe(true);
-
-    const snapshot = await service.recordResults(actor, {
-      requestId: REQUEST_ID,
-      sessionId: second.sessionId,
-      revision: second.revision,
-      results: [{ toolCallId: 'c4', ok: true, data: { applied: true } }],
-    });
-
-    expect(snapshot.status).toBe('awaiting_approval');
-    expect(snapshot.draft).toEqual(draft());
-  });
-
-  it('発注書フォームへの反映Toolを承認待ちで停止し、反映完了を記録する', async () => {
-    const purchaseDocumentDraft = {
-      sourcePurchaseOrderNo: 'po261211-02',
-      supplierName: 'MINPLUS',
-      orderDate: '2026-12-11',
-      shippingDate: '2026-12-18',
-      currency: 'KRW',
-      lines: [
-        {
-          productCode: 'A-1-009',
-          productName: 'Fiora thread PDO Cog 360 USP1',
-          quantity: 4,
-          unitPrice: 13600,
-        },
-      ],
-    };
-    const service = createService(
-      fakeClient({
-        text: '発注書へ反映します。',
-        calls: [
-          {
-            id: 'purchase_document_1',
-            name: 'fillPurchaseOrderDocumentForm',
-            args: purchaseDocumentDraft,
-          },
-        ],
-      }),
-      new InMemoryAiSessionRepository(),
-    );
-
-    const response = await service.next(actor, {
-      requestId: REQUEST_ID,
-      input: '発注番号 po261211-02 を左側へ反映して',
-    });
-
-    expect(response.status).toBe('awaiting_approval');
-    expect(response.done).toBe(true);
-    expect(response.calls[0]).toMatchObject({
-      name: 'fillPurchaseOrderDocumentForm',
-      args: purchaseDocumentDraft,
-    });
-
-    const snapshot = await service.recordResults(actor, {
-      requestId: REQUEST_ID,
-      sessionId: response.sessionId,
-      revision: response.revision,
-      results: [
-        {
-          toolCallId: 'purchase_document_1',
-          ok: true,
-          data: { applied: true, sourcePurchaseOrderNo: 'po261211-02' },
-        },
-      ],
+      results: [{ toolCallId: 'c1', ok: true, data: { applied: true } }],
     });
 
     expect(snapshot.status).toBe('awaiting_approval');
     expect(snapshot.draft).toBeNull();
-    expect(snapshot.messages.at(-1)?.content).toContain('発注書作成画面に内容を反映しました');
+    expect(JSON.stringify(sessions.sessions.get(first.sessionId)?.messages)).not.toContain(CUSTOMER_ID);
+  });
+
+  it('機微情報を含む入力はDeepSeek呼び出し前に拒否する', async () => {
+    const client = fakeClient({ text: null, calls: [] });
+    const service = createService(client, new InMemoryAiSessionRepository());
+    await expect(service.next(actor, {
+      requestId: REQUEST_ID,
+      input: '連絡先 test@example.com の顧客で受注して',
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(client.nextTurn).not.toHaveBeenCalled();
   });
 
   it('AIの処理ステップ上限に達したらfailedで停止する', async () => {
     const client = fakeClient({
       text: null,
-      calls: [{ id: 'c1', name: 'searchCustomers', args: { keyword: 'さくら' } }],
+      calls: [prepareCall('c1')],
     });
     const sessions = new InMemoryAiSessionRepository();
     const service = createService(client, sessions, 1);
@@ -504,7 +453,7 @@ describe('AiOrderService', () => {
       .mockRejectedValueOnce(new AiTimeoutError())
       .mockResolvedValueOnce({
         text: null,
-        calls: [{ id: 'c1', name: 'searchCustomers', args: { keyword: 'さくら' } }],
+        calls: [prepareCall('c1')],
       });
     const client = { nextTurn } as unknown as AiOrderClient;
     const sessions = new InMemoryAiSessionRepository();
